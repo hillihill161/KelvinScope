@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KelvinScope · 铜箔检查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px "Segoe UI","Microsoft YaHei",sans-serif;color:#213345;background:#f5f7f8;display:grid;grid-template-rows:60px 1fr;height:100dvh}
+header,.row,.switch,footer{display:flex;align-items:center;gap:10px}header{padding:0 18px;background:white;border-bottom:1px solid #dde4e9}
+strong{font-size:19px;letter-spacing:-.5px}header small{border-left:1px solid #cfd9e0;padding-left:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+small,.sub{color:#586e80;font-size:12px}.grow{flex:1}input,select,button{font:inherit;background:white;color:inherit;border:1px solid #d2dce2;border-radius:6px;padding:7px 10px;min-width:0;cursor:pointer}input{width:100%;cursor:text}#find{flex-shrink:0}#ref{width:0;flex:1}button:hover,button.on{background:#e2f4f1;border-color:#80bfb8;color:#096d67}button.primary{background:#096962;color:white;border-color:#096962}
+main{display:grid;grid-template-columns:240px minmax(0,1fr) 268px;min-height:0}
+aside{overflow:auto;background:white}section{border-bottom:1px solid #e4e9ee;padding:15px}
+h3{font-size:13px;margin:0 0 12px;color:#334b5d;letter-spacing:.3px}
+.stage{display:flex;flex-direction:column;min-height:0;position:relative;background:#0a1825;color:#c5d7e5}
+.switch{padding:11px 14px;background:#122536;justify-content:space-between;flex-wrap:wrap}
+.switch button,.switch select{background:#1b3246;border-color:#355066;color:#dce7f0;padding:6px 10px;font-size:13px}
+.switch button.on,.switch button:hover{background:#ddf9f2;color:#115349}
+.switch .row{gap:5px}#canvas{position:relative;flex:1;min-height:0;background-image:radial-gradient(#213747 1px,transparent 1px);background-size:20px 20px}
+svg#pcb{width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:crosshair;user-select:none}
+#pcb path{vector-effect:non-scaling-stroke}#pcb path[data-key]:hover{stroke:#fff;stroke-width:1.4px;cursor:pointer}
+#pcb text{pointer-events:none;fill:white;font-family:Consolas,monospace;font-weight:600;paint-order:stroke;stroke:#0a1825;stroke-width:3px;vector-effect:non-scaling-stroke}
+footer{justify-content:space-between;flex-wrap:wrap;padding:9px 14px;border-top:1px solid #243849;font-size:12px;color:#acc1d1}
+code,.num{font:12px Consolas,monospace}#nets{margin:8px -6px 0}button.item{display:flex;width:100%;align-items:center;justify-content:space-between;border:0;padding:8px;gap:5px;text-align:left;overflow-wrap:anywhere}button.item span{min-width:0}.item small{white-space:nowrap}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 0}.metrics b{font:600 20px "Segoe UI";display:block}
+p{line-height:1.6;margin:6px 0;overflow-wrap:anywhere}.diag{font-size:12px;text-align:left;width:100%;margin-bottom:6px;overflow-wrap:anywhere}
+.error{background:#fff0eb;color:#a03a1d;border-color:#ffd1c1}.warning{background:#fff7dd;color:#80591b}.good{color:#086c60;background:#dbf5ed}
+.badge{padding:4px 8px;border-radius:4px;font-size:12px;white-space:nowrap}.dot{height:9px;width:9px;border-radius:50%;display:inline-block;margin-right:5px}
+#islands{max-height:28vh;overflow:auto}#tip{position:absolute;background:#effeff;color:#112433;font-size:12px;border-radius:4px;padding:7px 10px;pointer-events:none;max-width:240px;overflow-wrap:anywhere}
+#detail b{color:#0a776f}#key{position:absolute;top:15px;left:17px;display:flex;gap:14px;pointer-events:none;font-size:12px}
+#scale{position:absolute;left:18px;bottom:16px;font:12px Consolas;text-align:center;border-bottom:2px solid;padding-bottom:4px;pointer-events:none}
+#help{position:absolute;right:15px;bottom:16px;font-size:12px;color:#93acbc;pointer-events:none}
+@media(max-width:1100px){main{grid-template-columns:195px minmax(0,1fr) 230px}section{padding:11px}#help{display:none}}
+@media(max-width:820px){body{display:block}header{height:56px;gap:6px;padding:6px}header small{display:none}strong{font-size:16px}
+main{grid-template-columns:1fr 1fr}.stage{grid-column:1/3;grid-row:1;height:62dvh;min-height:380px}#badge{display:none}.switch{padding:8px}.metrics b{font-size:16px}}
+</style>
+<header>
+<svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#096962"/><path fill="none" stroke="white" stroke-width="2.4" d="M9 7V25M9 17L22 7M14 13L23 24"/><circle cx="22" cy="7" r="3" fill="#ffca6e"/><circle cx="23" cy="24" r="3" fill="#ffca6e"/></svg>
+<strong>KelvinScope</strong><small class="grow" id="project"></small><select id="boards" aria-label="选择 PCB"></select><span id="badge" class="badge"></span><button id="save" class="primary">导出 JSON</button>
+</header>
+<main>
+<aside>
+<section><h3>器件与焊盘</h3><div class="row"><input id="ref" placeholder="位号 / 焊盘号" list="refs"><button id="find">定位</button></div><datalist id="refs"></datalist><div id="matches"></div></section>
+<section><div class="row"><h3 class="grow">电气网络</h3><small>焊盘 / 铜岛</small></div><input id="search" placeholder="筛选网络…"><div id="nets"></div></section>
+<section><h3>分流候选</h3><div id="candidates"></div></section>
+</aside>
+<div class="stage">
+<div class="switch">
+<div class="row"><button id="metal" class="on">重建铜箔</button><button id="raw">原始图元</button></div>
+<div class="row"><select id="layer" aria-label="铜层"></select><button id="labels" class="on">标注</button></div>
+<div class="row"><button id="minus" aria-label="缩小">−</button><button id="plus" aria-label="放大">＋</button><button id="fit">整板</button></div>
+</div>
+<div id="canvas">
+<svg id="pcb" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="key"></div><div id="scale"></div><div id="help">滚轮缩放 · 拖动平移 · 单击检查</div><div id="tip" hidden></div>
+</div>
+<footer><code id="pos">X —　Y —　mm</code><span id="status"></span></footer>
+</div>
+<aside>
+<section><div class="row"><h3 class="grow" id="name"></h3><small id="size"></small></div><div id="metrics" class="metrics"></div></section>
+<section><h3>选中对象</h3><div id="detail"></div></section>
+<section><h3 id="islandTitle">铜岛 · mm²</h3><div id="islands"></div></section>
+<section><h3>诊断与定位</h3><div id="diag"></div></section>
+<section><small id="version"></small><p class="sub">绝对坐标，Y 向上。实体连通仅用于几何核对。未计算电流或采样误差。</p></section>
+</aside></main>
+<script id="data" type="application/json">DATA_BLOCK</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), D=JSON.parse($('data').textContent), svg=$('pcb'), ns=svg.namespaceURI;
+const txt=(e,v)=>{e.textContent=v;return e}, create=(t,c,v)=>{const e=document.createElement(t);e.className=c;return txt(e,v)};
+const option=(e,v,t)=>e.add(new Option(t,v)), fmt=n=>Number(n).toFixed(3), loc=p=>p.map(fmt).join(' , ')+' mm';
+const color=n=>n===1?'#fb905a':n===2?'#40b7c6':'#bca0ff',lname=n=>n===1?'顶层':n===2?'底层':'内层 '+n;
+let b,net='',layer=0,raw=false,labels=true,focus=null,ref='',mark=null,view,drag,objects,allBox,chosen='',lines=[];
+function node(tag,attrs,parent=svg){const el=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);parent.append(el);return el}
+function rings(g){if(!g)return [];if(g.type==='Polygon')return g.coordinates;if(g.type==='MultiPolygon')return g.coordinates.flat();if(g.type==='LineString')return [g.coordinates];return (g.geometries||[]).flatMap(rings)}
+function bbox(gs){
+ let a=Infinity,c=a,d=-a,e=d;
+ for(const g of gs)for(const ring of rings(g))for(const [x,y] of ring){a=Math.min(a,x);c=Math.min(c,y);d=Math.max(d,x);e=Math.max(e,y)}
+ return isFinite(a)?[(a+d)/2,(c+e)/2,Math.max(d-a,.5),Math.max(e-c,.5)]:[0,0,10,10]
+}
+const paths=new WeakMap();
+function plot(g,fill,stroke,width,opacity=1,obj=null,dash=''){
+ if(!g)return;
+ if(!paths.has(g))paths.set(g,rings(g).map(r=>'M'+r.map(pt=>pt.join(',')).join('L')+'Z').join(' '));
+ const el=node('path',{d:paths.get(g),fill,stroke,'stroke-width':width,opacity,'fill-rule':'evenodd','stroke-dasharray':dash},lines);
+ if(obj){el.dataset.key=objects.push(obj)-1}else el.style.pointerEvents='none';
+}
+function frame(box,margin=1.23){
+ view={x:box[0],y:box[1],w:Math.max(box[2],box[3]*svg.clientWidth/Math.max(1,svg.clientHeight))*margin};camera()
+}
+function camera(){
+ const w=view.w,h=w*svg.clientHeight/Math.max(1,svg.clientWidth);
+ svg.setAttribute('viewBox',[view.x-w/2,-view.y-h/2,w,h].join(' '));
+ const step=10**Math.floor(Math.log10(w/7)),size=step*([5,2,1].find(k=>k*step<=w/7)||1);
+ $('scale').style.width=size*svg.clientWidth/w+'px';txt($('scale'),+size.toPrecision(3)+' mm');
+ txt($('status'),(net||'全部网络')+' · '+(raw?'图元':'铜箔')+' · '+(allBox[2]*1.23/w).toFixed(1)+'×')
+}
+function match(x){return (!layer||layer===x.layer||x.layer===12)}
+function desc(...items){$('detail').replaceChildren(...items.filter(Boolean).map((v,i)=>create(i?'p':'b',i?'sub':'',v)))}
+function where(x){const s=x.source;return s?.file?s.file+(s.line?' · 第 '+s.line+' 行':''):''}
+function row(parent,title,info,on,action){
+ const btn=create('button','item'+(on?' on':''),'');
+ btn.append(create('span','',title),create('small','num',info));btn.onclick=action;parent.append(btn)
+}
+function padName(p){return (p.ref?p.ref+'.':'')+p.num}
+function choosePad(p){
+ if(p.xy_mil){
+  net=p.net;ref='';focus=null;chosen='';mark=p.xy_mil.map(v=>v*D.units.mm_per_mil);layer=0;
+  desc(padName(p)+' · '+(p.net||'无网络'),loc(mark),'仅有编辑器读数，缺少可用焊盘几何。此点不参与连通性或求解。');
+  refresh();frame([mark[0],mark[1],8,7]);return
+ }
+ net=p.net;ref=p.ref||'';focus=null;chosen=p.id;mark=p.center_mm;
+ if(layer&&!p.layers.includes(layer))layer=0;
+ if(p.drill_only)desc(padName(p)+' · 无网络',loc(mark),'等径镀孔 · 钻后无独立铜环','孔径 '+fmt(p.raw.hole.width*D.units.mm_per_mil)+' mm',where(p));
+ else desc(padName(p)+' · '+(p.net||'无网络'),loc(mark),p.layers.map(lname).join(' / ')+' · '+fmt(p.angle)+'°',p.raw.defaultPad.padType+' · '+p.contacts.length+' 处接触',where(p),p.mapping&&'PAD_NET · 第 '+p.mapping.line+' 行');
+ refresh();frame([mark[0],mark[1],8,7])
+}
+function chooseIsland(i,zoom=true){
+ focus=i.id;net=i.net;ref='';chosen='';mark=null;layer=i.layer;raw=false;
+ desc('铜岛 #'+(i.id+1)+' · '+(i.net||'无网络'),lname(i.layer)+' · '+fmt(i.area_mm2)+' mm²','导电区 #'+(i.region+1)+' · '+i.members.length+' 个图元',i.holes+' 个内环');
+ refresh();if(zoom)frame(bbox([i.geometry]),1.5)
+}
+function chooseNet(n){
+ net=n;focus=null;ref='';mark=null;chosen='';layer=0;
+ const item=b.nets.find(x=>x.name===n);
+ if(item)desc(n,fmt(item.area_mm2)+' mm² · '+item.regions.length+' 个导电区',item.pads.length+' 个焊盘 · '+item.islands.length+' 个同层铜岛');
+ else desc('整板','单击铜岛或焊盘查看详情');
+ refresh()
+}
+function draw(){
+ objects=[];svg.replaceChildren();lines=node('g',{transform:'scale(1 -1)'});
+ plot(b.outline,'#132c3b','#9db9c9',1.5);
+ const selected=new Set(b.pads.filter(p=>ref&&p.ref===ref).flatMap(p=>p.islands));
+ const items=(raw?b.primitives:b.islands).filter(match).sort((a,b)=>b.layer-a.layer);
+ for(const i of items){
+  const edge=i.role&&i.role!=='copper';
+  const active=raw?(chosen?chosen===i.id:ref?b.pads.some(p=>p.ref===ref&&p.id===i.id):!net||net===i.net):
+    focus!==null?i.id===focus:chosen?i.members.includes(chosen):ref?selected.has(i.id):!net||net===i.net;
+  const special=active&&(net||ref||focus!==null||chosen);
+  const paint=edge?'#e0aaff':special?'#ffe16a':color(i.layer);
+  plot(i.geometry,edge?'none':paint,raw||special?paint:'none',edge?1.6:.7,active?(edge?1:raw?.62:i.layer===1?.96:.72):.12,i,edge?'5 4':'')
+ }
+ for(const p of b.primitives.filter(i=>match(i)&&['PAD','VIA'].includes(i.type))){
+  const pad=b.pads.find(x=>x.id===p.id),hot=chosen?chosen===p.id:!!ref&&pad?.ref===ref;
+  if(!raw&&p.type==='VIA'&&(net&&p.net!==net||focus!==null&&!b.islands[focus].members.includes(p.id)))continue;
+  const visible=(!net||net===p.net)&&(focus===null||b.islands[focus].members.includes(p.id))&&(!ref||hot);
+  plot(p.geometry,raw?'transparent':hot?'#fff7b3':pad?'#f4d69a':'#90d4d9',hot?'white':'#102c37',hot?2:.6,visible?.93:.12,pad||p)
+ }
+ for(const c of b.cuts)if(!layer||c.layers.includes(layer))plot(c.geometry,'#071521','#67a6ad',.6);
+ if(labels){
+  for(const c of b.components){
+   if(layer&&layer!==c.layer&&!b.pads.some(p=>p.ref===c.ref&&p.layers.includes(layer)))continue;
+   if(ref||net&&!b.pads.some(p=>p.ref===c.ref&&p.net===net))continue;
+   const [x,y]=c.center_mm;txt(node('text',{x,y:-y+.22,'font-size':.68,'text-anchor':'middle'}),c.ref)
+  }
+  for(const p of b.pads)if((!p.ref||p.ref===ref)&&(!layer||p.layers.includes(layer))&&(!net||p.net===net)){
+    const [x,y]=p.center_mm;txt(node('text',{x,y:-y+.15,'font-size':p.ref ? .41 : .78,'text-anchor':'middle'}),p.num)
+  }
+ }
+ if(mark){
+  const [x,y]=mark;
+  node('circle',{cx:x,cy:-y,r:.78,stroke:'#ffed7a','stroke-width':.08,fill:'none','pointer-events':'none'})
+ }
+ camera()
+}
+function netList(){
+ $('nets').replaceChildren();row($('nets'),'全部网络',b.counts.nets,!net,()=>chooseNet(''));
+ for(const n of b.nets)if(n.name.toUpperCase().includes($('search').value.toUpperCase()))
+  row($('nets'),n.name,n.pads.length+' / '+n.islands.length,net===n.name,()=>chooseNet(n.name))
+}
+function refresh(){
+ $('layer').value=layer;$('raw').classList.toggle('on',raw);$('metal').classList.toggle('on',!raw);
+ $('islands').replaceChildren();
+ for(const i of b.islands.filter(x=>match(x)&&(!net||net===x.net)))
+  row($('islands'),'#'+(i.id+1)+' '+(i.net||'—')+' · '+lname(i.layer),fmt(i.area_mm2),focus===i.id,()=>chooseIsland(i));
+ netList();draw()
+}
+function search(){
+ const q=$('ref').value.trim().toUpperCase();$('matches').replaceChildren();
+ const c=b.components.find(x=>x.ref.toUpperCase()===q);
+ const extra=b.editor?.pins.filter(p=>b.editor.unmodeled.includes(p.id))||[];
+ const pads=[...b.pads,...extra].filter(p=>c?p.ref===c.ref:padName(p).toUpperCase()===q||p.num.toUpperCase()===q);
+ if(!pads.length&&!c){desc('未找到对应位号或焊盘');return}
+ if(!c&&pads.length===1){choosePad(pads[0]);return}
+ for(const p of pads)row($('matches'),padName(p),p.xy_mil?'仅坐标':p.drill_only?'等径孔':p.net||'—',false,()=>choosePad(p));
+ if(!c){desc('有多个匹配焊盘','请选择具体焊盘');return}
+ ref=c.ref;layer=c.layer;net='';focus=null;chosen='';mark=null;
+ if(!pads.length)mark=c.center_mm;
+ desc(c.ref+' · '+(c.value||c.part||''),c.footprint,c.lcsc,loc(c.center_mm)+' · '+fmt(c.angle)+'°',where(c));
+ refresh();const box=bbox(b.primitives.filter(x=>pads.some(p=>p.id===x.id)).map(x=>x.geometry));
+ frame(pads.some(p=>!p.xy_mil&&!p.drill_only)?[box[0],box[1],Math.max(7,box[2]),Math.max(6,box[3])]:[...c.center_mm,8,8],1.7)
+}
+function locate(x){
+ const source=x.source||{}, variants=(x.variants||[]).map(v=>v.source||v);
+ const pin=b.pads.find(p=>p.id===x.pads?.[0]||variants.some(s=>s.file===p.source.file&&s.line===p.source.line)&&(!x.ref||p.ref===x.ref));
+ const obj=variants.length?null:b.primitives.find(p=>p.id===x.parent||p.source.file===source.file&&p.source.line===source.line);
+ mark=x.xy_mm||pin?.center_mm||null;net=x.net||obj?.net||'';ref='';raw=!!obj&&!x.gap_mm;chosen=raw?obj.id:'';focus=null;layer=x.layer||0;
+ const gap=x.gap_mm;
+ const dist=gap&&Math.hypot(gap[0][0]-gap[1][0],gap[0][1]-gap[1][1]);
+ const missing=x.missing_pours?.length?'未采信覆铜 '+x.missing_pours.join('、'):'';
+ const refs=variants.map(source=>where({source})).join('、');
+ let hint='';
+ if(x.code==='EDITOR_DRC'&&b.editor?.errors?.some(e=>e.name==='Netlist Error')&&b.components.some(c=>c.sheet)){
+  const pinned=new Set(b.editor.pins.map(p=>p.component));
+  const extra=b.components.filter(c=>!c.sheet&&!pinned.has(c.id));
+  if(extra.length)hint='可核对未匹配到图页且无引脚的器件 '+extra.map(c=>c.ref).join('、')+'。请在工程副本中确认网表差异。';
+  if(extra.length===1){mark=extra[0].center_mm;layer=extra[0].layer}
+ }
+ desc(x.code,x.message,hint,refs||where(x),pin&&pin.ref&&pin.ref+'.'+pin.num,mark&&loc(mark),gap&&'平面最近距离 '+fmt(dist)+' mm',missing,x.proof_sha256&&'凭据 SHA-256 '+x.proof_sha256);refresh();
+ frame(mark?[...mark,Math.max(10,dist*1.4||0),7]:obj?bbox([obj.geometry]):allBox)
+}
+function change(){
+ b=D.pcbs[+$('boards').value];$('ref').value='';$('search').value='';$('matches').replaceChildren();
+ $('layer').replaceChildren();option($('layer'),0,'所有铜层');$('key').replaceChildren();
+ for(const n of b.stack){option($('layer'),n,lname(n));const title=create('span','',lname(n));const dot=create('i','dot','');dot.style.background=color(n);title.prepend(dot);$('key').append(title)}
+ txt($('name'),b.name);txt($('size'),b.size_mm?b.size_mm.join(' × ')+' mm':'无板框');txt($('badge'),b.blocked?'存在阻断项':'已解析');$('badge').className='badge '+(b.blocked?'error':'good');
+ $('metrics').replaceChildren();
+ for(const [key,name] of Object.entries({components:'器件',pads:b.pads.some(p=>p.drill_only)?'焊盘记录':'实体焊盘',tracks:'走线',vias:'过孔',nets:'网络',islands:'分层铜岛'})){
+  const el=create('div','sub',name);el.prepend(create('b','',b.counts[key]));$('metrics').append(el)
+ }
+ if(b.editor){
+  const holes=b.pads.filter(p=>p.drill_only).length;
+  const note=create('p','sub','.eprj2 · 原文档 '+b.edit_version+' · 编辑器 DRC '+(b.editor.drc?'通过':'未通过')+'。编辑器读取 '+b.editor.pins.length+' 个器件焊盘。'+(holes?holes+' 个为等径镀孔。':'')+(b.editor.unmodeled.length?b.editor.unmodeled.length+' 个仅可定位。':'')+(b.legacy_cam?.matched?b.pour_checks.filter(x=>x.accepted).length+' 区覆铜已复核。':b.editor.poured?'已铺区未通过整板复核，断路提示待核实。':''));
+  note.style.gridColumn='1/-1';$('metrics').append(note)
+ }
+ $('diag').replaceChildren();$('candidates').replaceChildren();$('refs').replaceChildren();
+ for(const x of b.components)$('refs').append(new Option(x.ref));
+ for(const x of b.pads)if(!x.ref)$('refs').append(new Option(x.num));
+ for(const x of b.shunts)row($('candidates'),x.ref,x.needs_confirmation?'待确认':'人工指定',false,()=>{$('ref').value=x.ref;search();desc(x.ref,...x.reasons)});
+ if(!b.shunts.length)$('candidates').append(create('small','','未检出分流候选'));
+ for(const d of [...b.diagnostics,...D.project.diagnostics.filter(x=>!x.source.doc||x.code==='PAD_VARIANTS')]){
+  const e=create('button','diag '+d.level,d.code+' · '+d.message);e.onclick=()=>locate(d);$('diag').append(e)
+ }
+ if(!$('diag').children.length)$('diag').append(create('small','','无诊断项'));
+ allBox=bbox(b.outline?[b.outline]:b.primitives.map(p=>p.geometry));raw=false;frame(allBox);chooseNet('')
+}
+function point(ev){const p=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,-p.y]}
+function zoom(f,at=[view.x,view.y]){
+ const w=Math.min(allBox[2]*30,Math.max(.1,view.w*f));f=w/view.w;
+ view={x:at[0]+f*(view.x-at[0]),y:at[1]+f*(view.y-at[1]),w};camera()
+}
+svg.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?1.23:1/1.23,point(e))};
+svg.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,start:view,obj:objects[e.target.dataset.key]};svg.setPointerCapture(e.pointerId)};
+svg.onpointermove=e=>{
+ const [x,y]=point(e);txt($('pos'),'X '+fmt(x)+'　Y '+fmt(y)+' mm');
+ if(drag){const k=view.w/svg.clientWidth;view={...view,x:drag.start.x-(e.clientX-drag.x)*k,y:drag.start.y+(e.clientY-drag.y)*k};camera()}
+ const p=objects[e.target.dataset.key];$('tip').hidden=!p||!!drag;
+ if(p&&!drag){txt($('tip'),(p.num!==undefined?padName(p)+' · '+loc(p.center_mm):p.type||'铜岛 #'+(p.id+1))+' · '+(p.net||'无网络'));
+ $('tip').style.left=Math.max(0,Math.min(e.offsetX+14,svg.clientWidth-240))+'px';$('tip').style.top=Math.max(0,e.offsetY-40)+'px'}
+};
+svg.onpointerleave=()=>$('tip').hidden=true;
+svg.onpointercancel=()=>drag=null;
+svg.onpointerup=e=>{
+ if(!drag)return;const d=drag;drag=null;
+ if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>4||!d.obj)return;
+ const p=d.obj;
+ if(p.num!==undefined)choosePad(p);
+ else if(!p.type)chooseIsland(p,false);
+ else{chosen=p.id;net=p.net;focus=null;mark=null;ref='';desc(p.type+' · '+(net||'无网络'),lname(p.layer),p.id,where(p),p.width_mm&&fmt(p.width_mm)+' mm');refresh()}
+};
+$('raw').onclick=()=>{raw=true;focus=null;refresh()};$('metal').onclick=()=>{raw=false;chosen='';refresh()};
+$('layer').onchange=()=>{layer=+$('layer').value;focus=null;refresh()};
+$('labels').onclick=()=>{labels=!labels;$('labels').classList.toggle('on',labels);draw()};
+$('fit').onclick=()=>{chooseNet('');frame(allBox)};$('plus').onclick=()=>zoom(.7);$('minus').onclick=()=>zoom(1.4);
+$('search').oninput=netList;$('find').onclick=search;$('ref').onkeydown=e=>{if(e.key==='Enter')search()};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('data').textContent],{type:'application/json'}));a.download='project.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+txt($('project'),D.project.name);txt($('version'),'KelvinScope '+D.version+' · Shapely '+D.shapely);
+D.pcbs.forEach((x,i)=>option($('boards'),i,x.name+(x.blocked?' · 异常':'')));$('boards').onchange=change;
+if(D.pcbs.length){change();new ResizeObserver(()=>camera()).observe(svg)}
+else desc('无有效 PCB',...D.project.diagnostics.map(d=>d.message));
+</script></html>

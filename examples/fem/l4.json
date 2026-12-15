@@ -1,0 +1,44 @@
+{
+  "engine": "fem",
+  "pcb": "L4-Test",
+  "current_a": 10,
+  "rho_ohm_m": 1.75e-8,
+  "steps_mm": [
+    0.6,
+    0.3,
+    0.15
+  ],
+  "net": "RET",
+  "section": {"axis":"x", "mm":15.24},
+  "source": {
+    "layer": 1,
+    "pad": "IN"
+  },
+  "sink": {
+    "layer": 1,
+    "pad": "OUT"
+  },
+  "stackup": [
+    {
+      "layer": 1,
+      "z_mm": 0,
+      "thickness_um": 35
+    },
+    {
+      "layer": 15,
+      "z_mm": 0.2,
+      "thickness_um": 18
+    },
+    {
+      "layer": 16,
+      "z_mm": 1.35,
+      "thickness_um": 18
+    },
+    {
+      "layer": 2,
+      "z_mm": 1.55,
+      "thickness_um": 35
+    }
+  ],
+  "via_plating_um": 20
+}

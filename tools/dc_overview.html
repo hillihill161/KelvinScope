@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KelvinScope · 直流求解验收</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1160px;padding:34px 22px;background:#f2f5f7;color:#193645;font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;font-weight:650;font-size:21px;letter-spacing:-.5px}
+a{color:#006c68;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}h1{font-size:27px;margin:0}
+section{margin:18px 0;padding:25px 28px;background:white;border:1px solid #d8e1e6;border-radius:12px}
+#intro{color:#ecf6fa;background:#0b2436;border:0}#intro p{color:#b8cfdc;margin:6px 0 26px}#intro a{color:#77e2ce}
+#stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}b{display:block;font-size:28px;color:#91eddb}small{display:block;color:#60778a;font:13px/1.7 "Segoe UI","Microsoft YaHei",sans-serif}
+table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:13px;text-align:left;border-bottom:1px solid #e3eaee}th{font-size:13px;color:#566c7e;background:#f2f7f9}
+td:nth-child(n+2):nth-child(-n+4){font:15px Consolas,monospace}tbody tr:hover{background:#eff9f8}h2{margin:0 0 14px;font-size:17px}
+.scroll{overflow:auto}footer{padding:0 8px;color:#526979;font-size:13px}
+@media(max-width:700px){body{padding:12px}section{padding:16px}#stats{grid-template-columns:1fr}b{font-size:22px}header{font-size:18px}h1{font-size:22px}}
+</style>
+<header>KelvinScope <small>@VERSION@　/　直流模型验收</small></header>
+<section id="intro"><h1>单层铜箔的电流与取样偏差</h1>
+<p>铜厚 35 μm，电阻率 1.75 × 10⁻⁸ Ω·m。矩形铜条和窗口图施加 1 A，近远端对照使用 10 A 和 5 mΩ 理想分流电阻。</p>
+<div id="stats"><div>矩形铜条等效电阻<b>@BAR@ mΩ</b></div><div>远端读数减近端读数<b>@DELTA@ A</b></div><div>各档最大节点电流残差<b>@KCL@ A/A</b></div></div></section>
+<section><h2>六组工况 · 点击名称查看场图或拒算位置</h2>
+<div class="scroll"><table><thead><tr><th>工况</th><th>铜阻 mΩ</th><th>压降 mV</th><th>节点残差 A/A</th><th>独立核对</th><th>数据</th></tr></thead>
+<tbody>@ROWS@</tbody></table></div>
+<p>表中取最细网格。窗口的两条支路各约 0.5 A。尖角峰值随网格加密而增大，不能据此判定安全载流量。</p>
+<a href="evidence/independent.json">查看 Gerber 与三角形有限元复核数据 ↗</a></section>
+<footer>固定材料、单层正交边界、理想电极。所列数据为离线数值结果，未包含多层分流、温升或实板测量。</footer></html>

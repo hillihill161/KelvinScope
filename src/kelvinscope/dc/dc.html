@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KelvinScope · 直流场</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f3f6;color:#172d40;font:14px "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1480px;margin:auto;padding:20px clamp(14px,3.2vw,50px) 32px}
+header,.line,.legend,.group{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#fff;border-bottom:1px solid #d4dfe7;padding:13px clamp(14px,3.2vw,50px)}
+b{font-weight:600}.logo{font-size:20px;font-weight:700;letter-spacing:-.8px}.mark{background:#076d65;color:#fff;border-radius:9px;width:32px;text-align:center;font:700 22px/32px Consolas}
+.f{flex:1}.muted,small{color:#5e7386;font-size:12px}.mono,td,dd{font:13px Consolas,monospace;font-variant-numeric:tabular-nums}
+h1{font-size:22px;letter-spacing:-.4px;margin:2px 0 6px;overflow-wrap:anywhere}h2{font-size:15px;margin:0}
+button,select{font:inherit;background:white;border:1px solid #c4d3de;color:#1a4256;padding:7px 12px;border-radius:6px;cursor:pointer}
+button:hover{background:#e9f6f2}.tag{background:#d8f2e8;color:#086653;border-radius:5px;padding:6px 10px;font-weight:600}
+.warn{background:#fff0d7;color:#964e10}.bad{background:#ffe5db;color:#a1371c}
+#values{display:grid;grid-template-columns:repeat(4,1fr);margin:17px 0 14px;background:white;border:1px solid #d8e1e7;border-radius:9px}
+.stat{padding:14px 18px;border-right:1px solid #e0e7ed}.stat:last-child{border:0}.stat b{font-size:26px;margin:3px 0;display:block;color:#153650}.stat:first-child b{color:#007565}
+#overview{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:14px}
+.panel{background:white;border:1px solid #d8e1e7;border-radius:9px;padding:17px;min-width:0}
+#map{display:flex;flex-direction:column;gap:8px;background:#0c1f2e;color:#eef8fc;border-color:#102636;overflow:hidden}
+#map button,#map select{color:#cbdde9;background:#18364b;border:1px solid #3b576a;font-size:13px}
+#map .active{background:#e6faf5;color:#114b45;border-color:#e6faf5}
+#map .group{gap:6px}#map .muted{color:#b1c9db}.legend{justify-content:center;gap:9px}
+#gradient{height:9px;width:min(36%,290px);border-radius:4px}
+#plot{flex:1;position:relative;min-height:302px;background:radial-gradient(#254254 .75px,transparent .85px) 0 0/17px 17px}
+canvas{position:absolute;width:100%;height:100%;inset:0;cursor:crosshair;touch-action:none}
+#read{padding-top:9px;border-top:1px solid #2b4355;color:#bcdbed;min-height:25px}
+dl{margin:10px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px 12px;align-items:start}
+dd{text-align:right;margin:0;overflow-wrap:anywhere;line-height:1.4}dt{color:#526d7f;font-size:13px}
+hr{border:0;border-top:1px solid #e0e8ee;margin:15px 0}
+#note{font-size:12px;line-height:1.7;background:#f1f6f8;padding:10px;margin-top:14px;border-radius:6px}
+#bottom{margin-top:14px}.scroll{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;margin-top:12px}
+th,td{text-align:right;border-bottom:1px solid #e5ecef;padding:9px 10px}th{background:#f6f9fa;font-size:12px;color:#526d7f;font-weight:500}
+th:first-child,td:first-child{text-align:left}tbody tr{cursor:pointer}tbody tr:hover,tbody tr.chosen{background:#e6f6f2;color:#006759}
+footer{color:#61788b;font-size:12px;line-height:1.8;margin:12px 2px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 Consolas,monospace}
+details{margin-top:12px}summary{cursor:pointer}#notice{margin-top:14px;line-height:1.7}
+[hidden]{display:none!important}
+@media(max-width:930px){#overview{grid-template-columns:1fr}#values{grid-template-columns:1fr 1fr}.stat{padding:10px}.stat b{font-size:20px}}
+@media(max-width:560px){.panel{padding:11px}#plot{min-height:246px}.stat small{font-size:11px}#map button,#map select{padding:6px 8px}h1{font-size:19px}}
+</style>
+<header><span class="mark">K</span><span class="logo">KelvinScope</span><span class="muted f">二维直流 · 单层铜箔</span><button id="save">导出 JSON ↓</button></header>
+<main>
+<div class="line"><div class="f"><h1 id="title"></h1><div id="caption" class="muted"></div></div><span id="state" class="tag"></span></div>
+<div id="notice" class="panel bad" hidden></div>
+<div id="success" hidden>
+<div id="values"></div>
+<div id="overview">
+<div id="map" class="panel">
+<div class="line">
+<div class="group"><button id="v" class="active">电位</button><button id="j">电流密度</button></div>
+<div class="f"></div><div class="group"><button id="wire">网格</button><button id="home">复位</button><select aria-label="网格步长" id="resolution"></select></div>
+</div>
+<div id="plot"><canvas id="cv"></canvas></div>
+<div class="legend mono"><span id="low"></span><div id="gradient"></div><span id="high"></span></div>
+<div class="line"><span class="muted f" id="hint"></span><span class="muted">滚轮缩放 · 拖动平移</span></div>
+<div id="read" class="mono">移动鼠标查看网格坐标与数值</div>
+</div>
+<aside class="panel"><h2>边界与材料</h2><dl id="params"></dl><div id="sense"></div><hr><h2>数值检查</h2><dl id="checks"></dl><div id="note"></div></aside>
+</div>
+<div id="bottom" class="panel"><div class="line"><h2 class="f">网格加密记录</h2><span class="muted">点击任意一行切换计算结果</span></div>
+<div class="scroll"><table><thead><tr><th>步长上限 mm</th><th>载流单元</th><th>铜阻 mΩ</th><th>压降 mV</th><th>解析误差</th><th>较前档变化</th><th>端口不平衡 A/A</th><th>最大 KCL A/A</th><th>峰值 A/mm²</th></tr></thead><tbody id="table"></tbody></table></div></div>
+</div>
+<details class="panel"><summary>工况、输入签名与诊断</summary><pre id="info"></pre></details>
+<footer id="foot"></footer>
+</main>
+<script type="application/json" id="snapshot">DC_DATA</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),d=JSON.parse($('snapshot').textContent),s=d.settings||{};
+const show=(id,t)=>$(id).textContent=t;
+const elem=(tag,t)=>{const x=document.createElement(tag);x.textContent=t;return x};
+const fmt=(n,k=6)=>+n.toPrecision(k)+'',sci=n=>n.toExponential(2),pct=n=>n==null?'—':fmt(n*100,4)+'%';
+const pair=(dl,l,v)=>dl.append(elem('dt',l),elem('dd',v));
+const term=t=>t.edge_mm?'边 '+fmt(Math.hypot(...t.edge_mm[0].map((v,i)=>v-t.edge_mm[1][i])))+' mm':(t.ref?t.ref+'.':'')+t.num;
+show('title',(s.pcb||d.entry||'工程')+'   /   '+(s.net||'未指定网络')+'   ·   L'+(s.layer||'—'));
+show('state',({verified:'矩形解析校验通过',stable:'铜阻变化达标',review:'需复核',rejected:'已阻断'})[d.status]);
+show('foot','KelvinScope '+d.version+'  ·  受控单层直流模型。外边绝缘，端子等电位，未考虑温升、器件内部或接触电阻。');
+$('save').onclick=()=>{const a=elem('a','');a.href=URL.createObjectURL(new Blob([$('snapshot').textContent],{type:'application/json'}));a.download='dc.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+show('info',JSON.stringify({settings:s,config_sha256:d.config_sha256,input:d.input,board:d.board,diagnostics:d.diagnostics,error:d.error},null,2));
+if(d.status==='rejected'){
+ $('state').classList.add('bad');$('notice').hidden=false;
+ show('caption','本次没有可用的定量结果。请先检查以下信息。');
+ $('notice').append(elem('h2',d.error.code+' · '+d.error.message));
+ for(const diag of d.error.diagnostics||[]){
+  const src=diag.source||{};$('notice').append(elem('p',diag.code+' · '+diag.message+'  '+(src.file||'')+' 行 '+(src.line||'—')+(diag.xy_mm?'  位置 '+diag.xy_mm.join(', ')+' mm':'')))
+ }
+}else{
+ $('success').hidden=false;
+ if(d.status==='review')$('state').classList.add('warn');
+ const levels=d.levels, m=d.model, ref=d.analytical;
+ show('caption',d.input.project+'   ·   '+d.board.name+'   /   '+s.net+'   ·   '+(ref?'整边等电位接触':'正交有限体积网格'));
+ const a=$('params');
+ pair(a,'入口 → 参考端',term(m.source)+' → '+term(m.sink));
+ pair(a,'激励 / 出口电位',s.current_a+' A / 0 V');
+ pair(a,'铜厚 / 电阻率',s.thickness_um+' μm / '+s.rho_ohm_m+' Ω·m');
+ pair(a,'方阻',fmt(1000*m.sheet_ohm)+' mΩ/□');
+ pair(a,'载流面积',fmt(m.resistive_mm2)+' mm²');
+ if(ref)pair(a,'长度 × 宽度',fmt(ref.length_mm)+' × '+fmt(ref.width_mm)+' mm');
+ if(m.excluded_same_net_islands.length)pair(a,'排除的断开铜岛',m.excluded_same_net_islands.length);
+ show('note',(d.status==='review'?'网格未充分加密或解析校验未达标。':ref?'整边矩形按 ρL/(wt) 独立核对，每档相对误差限值 2%。':'末两档的铜阻变化仅用于判断网格稳定性。尖角处峰值会随网格改变。')+' 数值检查按 1 A 单位激励计算。');
+ const cv=$('cv'),ctx=cv.getContext('2d');
+ const palette=[[30,76,151],[24,157,189],[55,198,158],[245,219,95],[251,122,66],[193,48,64]];
+ function color(q){
+  const v=Math.max(0,Math.min(.999999,q))*(palette.length-1),i=Math.floor(v);
+  return 'rgb('+palette[i].map((u,j)=>Math.round(u+(palette[i+1][j]-u)*(v-i))).join(',')+')'
+ }
+ $('gradient').style.background='linear-gradient(to right,'+palette.map(p=>'rgb('+p.join(',')+')').join(',')+')';
+ let field,l,selected,mode='v',zoom=1,ox=0,oy=0,wire=false,drag,view,lookup;
+ function draw(){
+  const w=cv.clientWidth,h=cv.clientHeight,r=window.devicePixelRatio||1;
+  cv.width=w*r;cv.height=h*r;ctx.setTransform(r,0,0,r,0,0);
+  const x=field.x_edges_mm,y=field.y_edges_mm;
+  const k=Math.min((w-44)/(x.at(-1)-x[0]),(h-48)/(y.at(-1)-y[0]))*zoom;
+  const X=u=>w/2+ox+k*(u-(x[0]+x.at(-1))/2),Y=v=>h/2+oy-k*(v-(y[0]+y.at(-1))/2);
+  view={k,X,Y};const volts=mode==='v',unit=volts?' mV':' A/mm²';
+  const low=volts?Math.min(0,l.drop_v*1000):0,high=volts?Math.max(0,l.drop_v*1000):l.max_j_a_mm2;
+  show('low',fmt(low)+unit);show('high',fmt(high)+unit);
+  show('hint',volts?'铜箔电位相对出口，箭头表示电流方向':'灰色为理想电极，未计算其内部电流密度');
+  ctx.lineWidth=.5;ctx.strokeStyle='#0c1f2e80';
+  for(const [i,j,n,v,u,t] of field.cells){
+    const value=volts?v*1000:Math.hypot(u,t);
+    ctx.fillStyle=!volts&&n<2?'#627989':color((value-low)/(high-low||1));
+    const snap=u=>Math.round(u*r)/r;
+    const a=snap(X(x[i])),b=snap(Y(y[j+1])),cw=snap(X(x[i+1]))-a,ch=snap(Y(y[j]))-b;
+    ctx.fillRect(a,b,cw,ch);if(wire)ctx.strokeRect(a,b,cw,ch)
+  }
+  ctx.strokeStyle='#092538a8';ctx.lineWidth=1.2;
+  const bins=new Set();
+  for(const [i,j,n,,jx,jy] of field.cells){
+    if(n<2||Math.hypot(jx,jy)<l.max_j_a_mm2*1e-5||!l.max_j_a_mm2)continue;
+    const a=X((x[i]+x[i+1])/2),b=Y((y[j]+y[j+1])/2),bin=Math.floor(a/52)+':'+Math.floor(b/40);
+    if(bins.has(bin)||a<10||a>w-10||b<10||b>h-10||Math.abs(a%52-26)>Math.max(4,k*(x[i+1]-x[i])/2)||Math.abs(b%40-20)>Math.max(4,k*(y[j+1]-y[j])/2))continue;
+    bins.add(bin);ctx.save();ctx.translate(a,b);ctx.rotate(Math.atan2(-jy,jx));
+    ctx.beginPath();ctx.moveTo(-6,0);ctx.lineTo(6,0);ctx.lineTo(2,-3);ctx.moveTo(6,0);ctx.lineTo(2,3);ctx.stroke();ctx.restore()
+  }
+  for(const [p,name] of [[m.source,'入口'],[m.sink,'0 V']]){
+   const pts=p.edge_mm||p.geometry.coordinates[0],xs=pts.map(q=>q[0]),ys=pts.map(q=>q[1]);
+   const mid=X((Math.min(...xs)+Math.max(...xs))/2),top=Y(Math.max(...ys));
+   if(p.edge_mm){ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(X(xs[0]),Y(ys[0]));ctx.lineTo(X(xs[1]),Y(ys[1]));ctx.stroke()}
+   ctx.textAlign='center';ctx.font='bold 12px Segoe UI, Microsoft YaHei';ctx.strokeStyle='#0c1f2e';ctx.lineWidth=3;
+   const label=name+(p.num?' '+term(p):'');ctx.strokeText(label,mid,top-7);ctx.fillStyle='white';ctx.fillText(label,mid,top-7)
+  }
+ }
+ function stat(name,value,extra){const item=elem('div','');item.className='stat';item.append(elem('small',name),elem('b',value),elem('small',extra));$('values').append(item)}
+ function select(i){
+  l=levels[i];field=d.fields[i];selected=i;$('resolution').value=i;
+  lookup=new Map(field.cells.map(p=>[p[1]*l.nx+p[0],p]));
+  [...$('table').rows].forEach((row,j)=>row.classList.toggle('chosen',i===j));
+  $('values').replaceChildren();
+  stat('等效铜阻',fmt(l.r_ohm*1000,8)+' mΩ',ref?'解析值 '+fmt(ref.r_ohm*1000)+' mΩ':'末档变化 '+pct(levels.at(-1).relative_change));
+  stat('铜箔压降',fmt(l.drop_v*1000,7)+' mV','入口相对出口');
+  stat('铜箔损耗',fmt(l.copper_power_w*1000)+' mW','仅计载流铜段');
+  stat('载流单元',l.cells.toLocaleString('zh-CN'),'步长上限 '+l.step_mm+' mm');
+  show('read','移动鼠标查看网格坐标与数值');
+  const c=$('checks');c.replaceChildren();
+  pair(c,'电流不平衡',sci(l.imbalance_per_a)+' A/A');pair(c,'最大节点残差',sci(l.max_kcl_per_a)+' A/A');pair(c,'功率相对差',sci(l.power_relative_error));
+  if(l.sampling){
+    const el=$('sense');el.replaceChildren(elem('hr',''),elem('h2','串联取样 · 用户模型'));const dl=elem('dl','');el.append(dl);
+    pair(dl,'分流电阻',fmt(m.series_shunt.ohm*1000)+' mΩ');pair(dl,'取样点',term(m.series_shunt.positive)+' (+) → '+m.series_shunt.sense_minus+' (−)');
+    pair(dl,'读数',fmt(l.sampling.indicated_a)+' A');pair(dl,'绝对误差',fmt(l.sampling.absolute_error_a*1000)+' mA')
+  }
+  draw()
+ }
+ levels.forEach((r,i)=>{
+  $('resolution').add(new Option(r.step_mm+' mm',i));
+  const row=$('table').insertRow(); row.onclick=()=>select(i);
+  for(const v of [r.step_mm,r.cells,fmt(1000*r.r_ohm,9),fmt(r.drop_v*1000,7),pct(r.relative_error),pct(r.relative_change),sci(r.imbalance_per_a),sci(r.max_kcl_per_a),fmt(r.max_j_a_mm2)])row.insertCell().textContent=v
+ });
+ $('resolution').onchange=e=>select(+e.target.value);
+ for(const m of ['v','j'])$(m).onclick=()=>{mode=m;for(const k of ['v','j'])$(k).classList.toggle('active',mode===k);draw()};
+ $('wire').onclick=()=>{wire=!wire;$('wire').classList.toggle('active',wire);draw()};
+ $('home').onclick=()=>{zoom=1;ox=oy=0;draw()};
+ cv.onwheel=e=>{e.preventDefault();const next=Math.max(1,Math.min(32,zoom*(e.deltaY<0?1.25:.8))),f=next/zoom;
+  ox=f*ox+(1-f)*(e.offsetX-cv.clientWidth/2);oy=f*oy+(1-f)*(e.offsetY-cv.clientHeight/2);zoom=next;draw()};
+ cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag=[e.clientX-ox,e.clientY-oy]};
+ cv.onpointerup=cv.onpointercancel=()=>drag=null;
+ cv.onpointermove=e=>{
+  if(drag){ox=e.clientX-drag[0];oy=e.clientY-drag[1];draw();return}
+  const i=field.x_edges_mm.findIndex(v=>view.X(v)>e.offsetX)-1,j=field.y_edges_mm.findIndex(v=>view.Y(v)<e.offsetY)-1;
+  const p=i>=0&&j>=0&&lookup.get(j*l.nx+i);
+  show('read',!p?'所选铜域之外':('X '+fmt((field.x_edges_mm[i]+field.x_edges_mm[i+1])/2)+'  Y '+fmt((field.y_edges_mm[j]+field.y_edges_mm[j+1])/2)+' mm    ·    '+fmt(p[3]*1000)+' mV    ·    '+(p[2]<2?'理想电极':fmt(Math.hypot(p[4],p[5]))+' A/mm²')))
+ };
+ select(levels.length-1);new ResizeObserver(()=>draw()).observe(cv)
+}
+</script></html>

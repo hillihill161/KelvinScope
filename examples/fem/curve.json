@@ -1,0 +1,38 @@
+{
+  "engine": "fem",
+  "pcb": "L4-Test",
+  "current_a": 1,
+  "rho_ohm_m": 1.75e-8,
+  "steps_mm": [
+    0.6,
+    0.3,
+    0.15
+  ],
+  "net": "CURVE",
+  "layer": 1,
+  "thickness_um": 35,
+  "source": {
+    "edge_mm": [
+      [
+        10.16,
+        2.032
+      ],
+      [
+        12.7,
+        2.032
+      ]
+    ]
+  },
+  "sink": {
+    "edge_mm": [
+      [
+        7.62,
+        4.572
+      ],
+      [
+        7.62,
+        7.112
+      ]
+    ]
+  }
+}

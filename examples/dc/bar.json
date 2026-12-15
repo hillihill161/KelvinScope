@@ -1,0 +1,11 @@
+{
+  "pcb": "K01-bar",
+  "net": "RET",
+  "layer": 1,
+  "source": {"pad": "IN"},
+  "sink": {"pad": "OUT"},
+  "current_a": 1,
+  "rho_ohm_m": 1.75e-8,
+  "thickness_um": 35,
+  "steps_mm": [0.508, 0.254, 0.127]
+}

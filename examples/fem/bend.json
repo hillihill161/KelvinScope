@@ -1,0 +1,20 @@
+{
+  "engine": "fem",
+  "pcb": "L4-Test",
+  "current_a": 1,
+  "rho_ohm_m": 1.75e-8,
+  "steps_mm": [
+    0.6,
+    0.3,
+    0.15
+  ],
+  "net": "BEND",
+  "layer": 1,
+  "thickness_um": 35,
+  "source": {
+    "pad": "S"
+  },
+  "sink": {
+    "pad": "D"
+  }
+}

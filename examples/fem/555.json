@@ -1,0 +1,35 @@
+{
+  "engine": "fem",
+  "pcb": "PCB1",
+  "current_a": 1,
+  "rho_ohm_m": 1.75e-8,
+  "steps_mm": [
+    1,
+    0.5,
+    0.25
+  ],
+  "net": "GND",
+  "source": {
+    "layer": 1,
+    "ref": "C1",
+    "pad": "2"
+  },
+  "sink": {
+    "layer": 2,
+    "ref": "J2",
+    "pad": "2"
+  },
+  "stackup": [
+    {
+      "layer": 1,
+      "z_mm": 0,
+      "thickness_um": 35
+    },
+    {
+      "layer": 2,
+      "z_mm": 1.55,
+      "thickness_um": 35
+    }
+  ],
+  "via_plating_um": 20
+}

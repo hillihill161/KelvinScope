@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KelvinScope · 四层分流复核</title>
+<style>
+body{max-width:1140px;margin:28px auto;padding:0 18px;color:#183343;background:#f1f5f7;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;justify-content:space-between;align-items:center}header b{font-size:22px;letter-spacing:-.6px}
+h1,h2{margin:0;font-size:23px}h2{font-size:17px}a{color:#006f68;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+section{margin:16px 0;padding:24px 28px;border-radius:12px;background:white;border:1px solid #d4e0e9}
+#hero{background:#0b2336;color:#ecf5fa;display:grid;grid-template-columns:4fr 5fr;gap:30px;align-items:center}#hero a{color:#80e6c9}
+#hero p{font-size:13px;color:#c3d7e6}#big{font-size:31px;color:#94f3d6;font-weight:600;margin:10px 0}
+#chart div{display:grid;grid-template-columns:75px 1fr 95px;gap:5px;margin:12px 0;font-size:13px;align-items:center}
+#chart span{background:#213e52;border-radius:4px}#chart i{display:block;background:#52c8ba;height:14px;border-radius:4px}#chart div:first-child i{background:#f6bb70}
+#chart strong{text-align:right;font:15px Consolas}table{width:100%;border-collapse:collapse;white-space:nowrap;margin:12px 0}
+td,th{padding:11px;text-align:left;border-bottom:1px solid #e2e9ee}th{background:#f4f8fa;font-size:13px}
+small,footer{font-size:13px;color:#5b7081}.scroll{overflow:auto}
+@media(max-width:760px){#hero{display:block}section{padding:18px}h1{font-size:19px}}
+</style>
+<header><b>KelvinScope</b><small>0.3.0 · 分层直流场</small></header>
+<section id="hero"><div><h1>四层试片 · 10 A 从顶层流入和流出</h1><div id="big">@R@ mΩ</div>
+<p>中心截面位于 X = 15.24 mm。4 个通孔共 12 段孔壁电阻，铜厚从上到下为 35、18、18、35 μm，假定孔壁镀铜 20 μm。</p>
+<a href="l4/dc.html">查看各层场图和孔段电流 ↗</a></div>
+<div id="chart">@BARS@<p>条长表示各层占总电流的比例。总铜阻与独立方格电阻网络相差 @GAP@。</p></div></section>
+<section><h2>五组工况 · 选择名称进入交互报告</h2><div class="scroll"><table><thead><tr><th>案例</th><th>铜阻 mΩ</th><th>末两档变化</th><th>验证范围</th><th>输出</th></tr></thead><tbody>@ROWS@</tbody></table></div>
+<a href="l4/layers.csv">逐层数据</a>　<a href="l4/barrels.csv">孔段电流</a>　<a href="evidence/independent.json">独立复核记录</a></section>
+<footer>试片为受控测试工程。上述数值来自薄片有限元与轴向孔壁模型，尚未进行四层 FOC 实板验证。电阻稳定不保证尖角处电流密度峰值收敛。</footer></html>

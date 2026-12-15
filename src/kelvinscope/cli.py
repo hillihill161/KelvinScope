@@ -1,0 +1,130 @@
+"""本地 CLI 仅在显式导出时写结果目录。"""
+
+import argparse
+import json
+import sys
+import traceback
+from pathlib import Path
+
+from . import __version__
+from .api import analyze, export
+from .parser import check_output, loads, project_entry
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(
+        prog="kelvinscope",
+        description="嘉立创 EDA 专业版 · .eprj3 离线分析 / .eprj2 通过本机 EDA CLI 读取副本",
+    )
+    cli.add_argument("--version", action="version", version=__version__)
+    sub = cli.add_subparsers(dest="cmd", required=True)
+    solve = sub.add_parser("solve", help="求解单层直流网络或分层铜箔与孔壁耦合模型")
+    solve.add_argument("path", type=Path, help=".eprj3 / .eprj2 工程入口或目录")
+    solve.add_argument(
+        "--config",
+        type=Path,
+        required=True,
+        help="直流工况 JSON，含明确的 PCB 和两端口",
+    )
+    solve.add_argument("-o", "--output", type=Path, required=True, help="独立输出目录")
+    solve.add_argument("--pour-proof", type=Path, help="可信的同版重铺复验 JSON")
+    for name in (
+        "inspect",
+        "parse",
+        "render",
+        "validate",
+        "list-nets",
+        "list-components",
+    ):
+        p = sub.add_parser(name)
+        p.add_argument("path", type=Path, help=".eprj3 / .eprj2 工程入口或目录")
+        p.add_argument("--pcb", help="PCB 名称或 UUID，默认全部")
+        p.add_argument("--config", type=Path, help="端口配置 JSON")
+        p.add_argument("--pour-proof", type=Path, help="可信的同版重铺复验 JSON")
+        if name in ("parse", "render"):
+            p.add_argument("-o", "--output", required=True, type=Path)
+    a = cli.parse_args(argv)
+    try:
+        if a.cmd == "solve":
+            from .dc.report import command
+
+            return command(a.path, a.config, a.output, pour_proof=a.pour_proof)
+        entry = project_entry(a.path)
+        if a.cmd in ("parse", "render"):
+            check_output(entry, a.output)
+        cfg = loads(a.config.read_text("utf-8-sig")) if a.config else None
+        result = analyze(entry, cfg, a.pcb, pour_proof=a.pour_proof)
+        project = result["project"]
+        if a.cmd in ("parse", "render"):
+            export(result, a.output, a.cmd == "render")
+            print(a.output.resolve())
+        print(f"{project['name']} · {len(result['pcbs'])} PCB")
+        if a.cmd == "inspect":
+            print(json.dumps(project["profile"], ensure_ascii=False, indent=2))
+
+        def report(diags):
+            for x in diags:
+                s = x["source"]
+                print(
+                    f"{x['level']} {x['code']} {s.get('file', '')}:{s.get('line', '')} {x['message']}",
+                    file=sys.stderr,
+                )
+
+        report(project["diagnostics"])
+        for b in result["pcbs"]:
+            if "editor" in b:
+                ed = b["editor"]
+                print(
+                    f"EDA 副本读取 · 文档版本 {b['edit_version']} · 器件焊盘 {len(ed['pins'])} · 实铜缓存 {ed['poured']} · DRC {'通过' if ed['drc'] else '未通过'}"
+                )
+            print(
+                b["name"],
+                b["uuid"],
+                b.get("size_mm"),
+                b["counts"],
+                "阻断" if b["blocked"] else "已解析",
+            )
+            report(d for d in b["diagnostics"] if d not in project["diagnostics"])
+            if a.cmd == "list-nets":
+                for n in b["nets"]:
+                    print(
+                        n["name"],
+                        len(n["pads"]),
+                        "焊盘",
+                        len(n["islands"]),
+                        "铜岛",
+                        len(n["regions"]),
+                        "导电区",
+                        round(n["area_mm2"], 6),
+                        "mm²",
+                    )
+            if a.cmd == "list-components":
+                for c in b["components"]:
+                    print(
+                        *(
+                            c[k]
+                            for k in (
+                                "ref",
+                                "part",
+                                "value",
+                                "footprint",
+                                "lcsc",
+                                "center_mm",
+                                "layer",
+                            )
+                        )
+                    )
+        failed = any(b["blocked"] for b in result["pcbs"]) or any(
+            x["level"] == "error" for x in project["diagnostics"]
+        )
+        return int(failed)
+    except (OSError, ValueError) as e:
+        print(f"输入或输出错误 · {e}", file=sys.stderr)
+        return 2
+    except (TypeError, ArithmeticError, RuntimeError, LookupError, AttributeError):
+        traceback.print_exc()
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

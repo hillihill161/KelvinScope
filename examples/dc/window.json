@@ -1,0 +1,11 @@
+{
+  "pcb": "K04-window",
+  "net": "RET",
+  "layer": 1,
+  "source": {"edge_mm": [[5.08,5.08],[5.08,20.32]]},
+  "sink": {"edge_mm": [[25.4,5.08],[25.4,20.32]]},
+  "current_a": 1,
+  "rho_ohm_m": 1.75e-8,
+  "thickness_um": 35,
+  "steps_mm": [0.508, 0.254, 0.127]
+}
