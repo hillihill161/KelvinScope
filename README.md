@@ -1,6 +1,24 @@
 # KelvinScope · PCB 铜箔检查与二维直流求解
 
-**0.3.4 源码版** 支持两种嘉立创 EDA 专业版工程。文件夹工程 `.eprj3` 直接离线解析，单文件工程 `.eprj2` 通过本机嘉立创 CLI 读取临时副本。两种输入共用封装展开、铜面重建、连通检查及直流求解入口。#嘉立创EDA AI生态热身赛
+**0.4.0 源码版** 支持两种嘉立创 EDA 专业版工程。文件夹工程 `.eprj3` 直接离线解析，单文件工程 `.eprj2` 通过本机嘉立创 CLI 读取临时副本。两种输入共用封装展开、铜面重建、连通检查及直流求解入口。#嘉立创EDA AI生态热身赛
+
+## 0.4.0 双通道直流响应矩阵
+
+[打开双通道场图和读数](outputs/stage02/response/dual/dc.html) · [验算与异常总览](outputs/stage02/response/index.html) · [JSON](outputs/stage02/response/dual/dc.json) · [使用示例](examples/dc/dual.json) · [模型、复现与完整验收](docs/双通道响应矩阵.md)
+
+**A 路为 0 A、B 路为 5 A 时，为什么 A 路读出 0.2 A？** 受控试片的两路电流共用 K1 至 K2 的铜段。B 路造成 1 mV 压降，A 路的负取样线连到远端，按配置的 5 mΩ 换算后多读 0.2 A。两路增益偏差均为 +4%，双向耦合均为 +40 mA/A。这是单层直流计算结果，未对实板或 FOC 设计作定量验证。
+
+在本工作区从 PowerShell 执行。工况按名称填写有符号电流，`channels` 的顺序决定矩阵行列。点击矩阵单元格切换至对应的 1 A 激励，或从工况菜单查看直接求解的电位和电流密度。
+
+```powershell
+Set-Location D:\ICE\KelvinScope
+$env:PYTHONUTF8 = "1"
+$ks = ".\.venv\Scripts\kelvinscope.exe"
+$cards = "..\outputs\EDA-test\KelvinScope\ICE-KelvinScope-2752C"
+& $ks solve $cards --config examples/dc/dual.json --output outputs/replay-dual
+```
+
+打开 `outputs/replay-dual/dc.html`。旧单路和有限元工况沿用原命令。双通道目前限正交单层共回流铜域，独立正端按等电位接点处理。要连同不对称阻值、反向、断路、无覆铜、跨网误接一起复验，执行 `.\.venv\Scripts\python.exe -B -X utf8 -m tools.check_response --results outputs/replay-response`，每次指定新目录。真实试片及 Gerber 依赖工作区的 [EDA-test](../outputs/EDA-test/README.md)，生成结果在 Git 忽略的 `outputs/` 下。
 
 ## 0.3.4 单文件工程
 
@@ -125,7 +143,7 @@ python -m venv .venv
 .\.venv\Scripts\kelvinscope.exe --version
 ```
 
-只解析文件夹工程时，可在新环境执行 `python -m pip install .`。既有 [0.3.0 wheel](outputs/fem/evidence/kelvinscope-0.3.0-py3-none-any.whl) 和便携版均不含 0.3.1 至 0.3.4 的修改。运行依赖为 Shapely、NumPy、SciPy。首次安装通常需要下载依赖。测试额外使用 pytest、Gerbonara，浏览器回归使用 Playwright 与已安装的 Edge。环境版本见[0.3.0 清单](outputs/fem/evidence/versions.txt)。
+只解析文件夹工程时，可在新环境执行 `python -m pip install .`。既有 [0.3.0 wheel](outputs/fem/evidence/kelvinscope-0.3.0-py3-none-any.whl) 和便携版均不含 0.3.1 至 0.4.0 的修改。运行依赖为 Shapely、NumPy、SciPy。首次安装通常需要下载依赖。测试额外使用 pytest、Gerbonara，浏览器回归使用 Playwright 与已安装的 Edge。环境版本见[0.3.0 清单](outputs/fem/evidence/versions.txt)。
 
 ## 复验
 

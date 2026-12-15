@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KelvinScope · 直流响应矩阵</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152c41;--muted:#526b7e;--teal:#006b61;--line:#d7e1e6;--bg:#f2f6f7}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1160px,94%);margin:auto}
+header{background:#102b40;color:white}
+header>div,.flex{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header>div{min-height:62px;padding:10px 0}
+.brand{font-weight:700;font-size:19px;letter-spacing:.3px}
+.brand b{color:#68e2c7}
+.brand small{font-size:12px;font-weight:400;color:#b5cdd9;margin-left:10px}
+button,select{font:inherit;cursor:pointer;border-radius:7px;border:1px solid var(--line);background:white;color:var(--ink);padding:6px 12px;max-width:100%}
+header button{border-color:#62808f;color:#f7fcff;background:transparent;font-size:13px}
+button:hover,select:hover{border-color:#22a58d}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(22px,3vw,30px);letter-spacing:-.4px}
+h2{font-size:18px;line-height:1.4;margin-bottom:8px}
+h3{font-size:14px}
+.intro{padding:24px 0 18px}
+.muted,small,footer{color:var(--muted);font-size:13px}
+#status{background:#daefe8;color:var(--teal);border-radius:22px;font-size:13px;font-weight:bold;padding:6px 14px}
+#status.warn,.alert{background:#fff1de;color:#903f16}
+.alert{padding:16px 20px;border-left:4px solid #bf591f;border-radius:6px;margin:0 0 16px}
+.grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}
+section,details{background:white;border:1px solid var(--line);border-radius:12px;margin-bottom:16px;padding:20px 22px;min-width:0}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;text-align:right;white-space:nowrap}
+td,th{padding:9px 11px;border-bottom:1px solid #e5ebed}
+th{font-size:12px;color:var(--muted);background:#f3f7f8}
+td:first-child,th:first-child{text-align:left}
+tr:last-child td{border-bottom:none}
+#matrix{border-collapse:separate;border-spacing:5px;table-layout:auto;margin:5px 0 8px}
+#matrix th,#matrix td{background:transparent;border:none;text-align:center;padding:0}
+#matrix th:first-child{width:21%;min-width:56px}
+#matrix button{width:100%;min-width:94px;padding:8px;border:0;font-size:22px;font-weight:650}
+#matrix button:hover,#matrix button:focus{outline:2px solid #ed9c38;outline-offset:1px}
+#matrix span{display:block;font-size:12px;font-weight:500}
+#focus{background:#e8f5f1;border-radius:8px;padding:12px 15px;color:#174d48;margin:12px 0 10px;font-size:14px}
+#focus strong{font-size:21px;color:var(--teal)}
+#caseName{font-size:14px}
+#focusRow{margin-bottom:6px}
+#couplings{font-weight:600;font-size:14px;color:var(--teal)}
+#detail th,#detail td{padding:7px 8px}
+#detail td:nth-child(3){font-weight:700;color:var(--teal)}
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+figure{margin:0;min-width:0}
+canvas{display:block;width:100%;height:360px;background:#122e42;border-radius:9px}
+figcaption{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:5px 0 8px;font-size:13px}
+.scale{height:9px;border-radius:7px;flex:1}
+.readout{color:var(--muted);font-size:12px;min-height:24px;text-align:center}
+.pill{color:var(--teal);background:#e7f4f0;font-size:13px;border-radius:6px;padding:5px 10px}
+#cases tr.selected{background:#e7f5f1}
+#cases button{font-size:13px;padding:2px 8px;color:#13575a}
+summary{font-weight:600;cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace}
+.note{margin-top:10px}
+footer{margin:16px 0 28px}
+[hidden]{display:none!important}
+@media(max-width:870px){.grid{display:block}section,details{padding:15px}td,th{padding:8px}canvas{height:320px}}
+@media(max-width:630px){.charts{grid-template-columns:minmax(0,1fr)}.intro{padding:15px 0}body{font-size:14px}#matrix button{min-width:78px}h2{font-size:17px}}
+@media print{header button{display:none}section,figure{break-inside:avoid}*{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header><div><div class="brand">Kelvin<b>Scope</b><small id="version"></small></div><button id="save">导出 JSON ↓</button></div></header>
+<main>
+<div class="intro flex"><div><h1 id="title">直流响应矩阵</h1><p class="muted" id="sub"></p></div><span id="status"></span></div>
+<div class="alert" id="notice" hidden></div>
+<div id="success" hidden>
+<div class="grid">
+<section>
+<h2>响应矩阵 <small>　A / A</small></h2>
+<p class="muted">行表示读数通道，列表示 1 A 激励支路。点击色块查看单位激励。</p>
+<div class="scroll"><table id="matrix" aria-label="响应矩阵热力图"></table></div>
+<p id="couplings"></p><p class="muted note">对角线标注增益偏差，非对角线标注带符号耦合。响应系数绝对值越大，颜色越深。青色为正，棕色为负。</p>
+</section>
+<section>
+<div class="flex" id="focusRow"><h2>工况读数</h2><select id="caseName" aria-label="选择电流工况"></select></div>
+<div id="focus"></div>
+<div class="scroll"><table id="detail"><thead><tr><th>通道</th><th>实际 A</th><th>读数 A</th><th>绝对误差 A</th><th>相对误差</th></tr></thead><tbody></tbody></table></div>
+<p class="muted note">读数由本工况直接求解。实际电流为零时，相对误差留空。</p>
+</section>
+</div>
+<section>
+<div class="flex"><h2>PCB 铜箔与电流路径</h2><span class="pill" id="flow"></span></div>
+<p class="muted" id="legend"></p>
+<div class="charts">
+<figure><h3>回流铜箔电位 · mV</h3><figcaption><span id="vlo"></span><span class="scale"></span><span id="vhi"></span></figcaption><canvas id="v" aria-label="电位分布和端口"></canvas><div class="readout" id="vread"></div></figure>
+<figure><h3>电流密度幅值 · A/mm²</h3><figcaption><span id="jlo"></span><span class="scale"></span><span id="jhi"></span></figcaption><canvas id="j" aria-label="电流密度和有向电流"></canvas><div class="readout" id="jread"></div></figure>
+</div>
+<p class="muted">实线箭头取自网格电流密度，虚线为配置的理想分流器连接示意。灰色电极未计算内部电流密度。两图均按工程毫米坐标，向右为 +X，向上为 +Y。悬停查看单元读数。</p>
+</section>
+<section>
+<h2>误差来源与功率平衡</h2>
+<p class="muted">每路偏差分解为自身增益项与其他支路的耦合项。物理压差取正端减负端，读数方向按配置换算。</p>
+<div class="scroll"><table id="errors"><thead><tr><th>读数通道</th><th>理想分流压降 mV</th><th>取样铜压降 mV</th><th>总取样 mV</th><th>增益项 A</th><th>耦合项 A</th><th>分流损耗 mW</th></tr></thead><tbody></tbody></table></div>
+<p id="energy" class="note"></p>
+</section>
+<section>
+<h2>组合工况对照</h2><p id="caseHint" class="muted"></p>
+<div class="scroll"><table id="cases"></table></div>
+</section>
+<section>
+<h2>网格收敛与守恒检查</h2>
+<div class="scroll"><table id="mesh"></table></div>
+<p class="muted note" id="criteria"></p>
+</section>
+<section>
+<h2>端口、材料与模型边界</h2>
+<p id="inputs"></p>
+<div class="scroll"><table id="ports"><thead><tr><th>通道</th><th>方向</th><th>分流 mΩ</th><th>独立正端</th><th>铜入口</th><th>取样 +</th><th>取样 −</th></tr></thead><tbody></tbody></table></div>
+<p class="muted note" id="scope"></p>
+</section>
+</div>
+<details><summary>输入摘要、来源行与异常诊断</summary><pre id="info"></pre></details>
+<footer>KelvinScope · 受控单层直流模型　|　结果仅用于该版工程与指定工况的数值分析，未经实板验证。</footer>
+</main>
+<script type="application/json" id="snapshot">DC_DATA</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), d=JSON.parse($('snapshot').textContent), s=d.settings||{};
+const put=(id,value)=>$(id).textContent=value;
+const fmt=(v,n=6)=>String(+v.toPrecision(n)), sci=v=>v.toExponential(2);
+const signed=v=>(v>0?'+':'')+fmt(v);
+const el=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node};
+const header=(table,values)=>{const tr=table.createTHead().insertRow();for(const v of values)tr.append(el('th',v));return table.createTBody()};
+function row(body,values){
+ const tr=body.insertRow();
+ for(const value of values){const td=tr.insertCell();if(value instanceof Node)td.append(value);else td.textContent=value}
+ return tr
+}
+put('version','v'+d.version+'  /  直流分析');
+put('title',(s.pcb||'未选择 PCB')+' · 直流响应矩阵');
+put('sub',[(d.input||d.error?.input)?.project,s.net,s.layer?'L'+s.layer:'',d.order?.length?d.order.length+' 个独立通道':''].filter(Boolean).join('　/　'));
+put('status',({stable:'网格收敛 · 守恒通过',review:'网格待复核',rejected:'已拒算'})[d.status]);
+put('info',JSON.stringify({settings:s,config_sha256:d.config_sha256,input:d.input,board:d.board,
+ terminals:d.model?.terminals,channels:d.model?.channels,diagnostics:d.diagnostics,error:d.error},null,2));
+$('save').onclick=()=>{
+ const a=el('a','');a.download='dc.json';a.href=URL.createObjectURL(new Blob([$('snapshot').textContent],{type:'application/json'}));
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)
+};
+if(d.status!=='stable'){
+ $('status').classList.add('warn');$('notice').hidden=false;
+ if(d.error){
+  $('notice').append(el('h2',d.error.code+' · '+d.error.message),el('p','未输出矩阵、读数或电位场。请核对工程与工况。'));
+  for(const diag of d.error.diagnostics||[]){
+   const src=diag.source||{};
+   $('notice').append(el('p',diag.code+' · '+diag.message+'　'+(src.file||'')+' 行 '+(src.line||'—')+(diag.xy_mm?'　位置 '+diag.xy_mm.join(', ')+' mm':'')))
+  }
+ }else put('notice','网格档数、有效单元递增或末档变化未达到要求。以下结果仅供排查。')
+}
+if(d.status!=='rejected'){
+ $('success').hidden=false;
+ const last=d.levels.at(-1), m=d.model, names=d.order, f=d.field, channels=m.channels;
+ const pad=p=>p.edge_mm?'边界电极':(p.ref?p.ref+'.':'')+p.num;
+ const compact=xs=>xs.map(x=>fmt(x)).join(' / ');
+ const vector=xs=>xs.map((x,i)=>names[i]+' 路 '+fmt(x)+' A').join('　');
+ const all=[...last.cases,...last.units], fields=[...f.cases,...f.units];
+ const menu=$('caseName');
+ all.forEach((c,i)=>menu.add(new Option((i>=last.cases.length?'单位 · ':'')+vector(c.actual_a),i)));
+ const peak=last.matrix.reduce((v,r)=>Math.max(v,...r.map(Math.abs)),0);
+ const heat=header($('matrix'),['读数 ↓',...names.map(n=>n+' 激励')]), links=[];
+ last.matrix.forEach((r,i)=>{
+  row(heat,[names[i],...r.map((v,j)=>{
+   const deviation=v-Number(i===j), b=el('button',fmt(v));
+   const strength=peak?Math.sqrt(Math.abs(v)/peak):0;
+   b.style.background='hsl('+(v<0?'23 70% ':'172 62% ')+(96-68*strength)+'%)';
+   b.style.color=strength>.6?'white':'#102b40';
+   const sub=i===j?signed(100*deviation)+'%':signed(v*1000)+' mA/A';
+   b.append(el('span',sub));b.title=names[j]+' → '+names[i]+'　'+sub;
+   if(i!==j)links.push(b.title);
+   b.onclick=()=>select(last.cases.length+j,i);return b
+  })])
+ });
+ put('couplings',links.join('　 · 　'));
+ const table=header($('cases'),['工况','实际 A','直接读数 A','矩阵预测 A','绝对误差 A','最大差 A']);
+ last.cases.forEach((c,i)=>{
+  const btn=el('button','查看 '+(i+1));btn.onclick=()=>select(i);
+  row(table,[btn,compact(c.actual_a),compact(c.indicated_a),compact(c.predicted_a),compact(c.readings.map(r=>r.absolute_error_a)),sci(c.max_difference_a)])
+ });
+ put('caseHint','各列按 '+names.join(' / ')+' 排列。最大差为直接解与矩阵预测的最大绝对差。');
+ const mesh=header($('mesh'),['步长 mm','自由格','各行增益偏差','耦合 mA/A','最大变化','端口差 A/A','KCL A/A','功率相对差','预测差 A']);
+ for(const l of d.levels)row(mesh,[l.step_mm,l.cells,l.gain_error.map(x=>signed(x*100)+'%').join(' / '),
+   compact(l.coupling_ma_per_a.flat().filter(v=>v!=null)),l.relative_change==null?'—':sci(l.relative_change),
+   sci(l.imbalance_per_a),sci(l.max_kcl_per_a),sci(l.power_relative_error),sci(l.max_difference_a)]);
+ put('criteria','至少三档自由格递增，末两档增益偏差、耦合和铜阻逐项变化 ≤ '+fmt(d.checks.change_limit*100)+'%。数值零附近用绝对容差。耦合按行取非对角项。各档列出单位及组合激励的最坏值，端口、KCL 和功率限值 '+sci(d.checks.kcl_and_energy_limit)+'，预测差按最大支路电流归一。局部峰值未作收敛保证。');
+ put('inputs','工程提取 '+s.net+' · L'+s.layer+'，公共出口 '+pad(m.terminals[1])+' 固定为 0 V。配置铜厚 '+s.thickness_um+' μm，电阻率 '+s.rho_ohm_m+' Ω·m，方阻 '+fmt(m.sheet_ohm*1000)+' mΩ/□。');
+ for(const ch of channels)row($('ports').tBodies[0],[ch.name,signed(ch.direction),fmt(1000*ch.ohm),ch.positive.net+' · '+pad(ch.positive),pad(m.terminals[ch.node]),pad(ch.sense_plus),pad(ch.sense_minus)]);
+ put('scope',m.assumptions+'。分流器由配置串接，方向同时定义激励和读数的正向。未计正端布铜压降、焊料、温升、放大器、ADC 或瞬态。此结果不能直接用于多层 FOC 板。');
+ put('legend','最细网格 '+f.step_mm+' mm　·　'+channels.map(ch=>ch.name+' 路 '+pad(ch.positive)+' → '+pad(m.terminals[ch.node])).join('，')+'，以正端注入为箭头参考。场图色标随工况变化。');
+ const colors=[[35,86,155],[15,161,170],[113,212,176],[249,211,96],[239,116,61]];
+ for(const scale of document.querySelectorAll('.scale'))scale.style.background='linear-gradient(90deg,'+colors.map(c=>'rgb('+c+')').join(',')+')';
+ function color(t){
+  const u=Math.min(3.999999,Math.max(0,t*4)),i=Math.floor(u);
+  return 'rgb('+colors[i].map((x,k)=>Math.round(x+(u-i)*(colors[i+1][k]-x)))+')'
+ }
+ function plot(id,index){
+  const cv=$(id), ctx=cv.getContext('2d'), w=cv.clientWidth,h=cv.clientHeight, ratio=window.devicePixelRatio||1;
+  cv.width=w*ratio;cv.height=h*ratio;ctx.scale(ratio,ratio);
+  const xs=f.x_edges_mm,ys=f.y_edges_mm, values=fields[index], isJ=id==='j';
+  const extent=[[xs[0],ys[0]],[xs.at(-1),ys.at(-1)]];
+  let [[x0,y0],[x1,y1]]=extent;
+  for(const ch of channels)for(const [x,y] of ch.positive_copper.coordinates[0]){
+   x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)
+  }
+  const scale=Math.min((w-50)/(x1-x0),(h-40)/(y1-y0));
+  const X=x=>w/2+(x-(x0+x1)/2)*scale,Y=y=>h/2-(y-(y0+y1)/2)*scale;
+  const metrics=values.map(([v,x,y])=>isJ?(x==null?null:Math.hypot(x,y)):v*1000);
+  const lo=metrics.reduce((a,b)=>b==null?a:Math.min(a,b),0),hi=metrics.reduce((a,b)=>b==null?a:Math.max(a,b),0);
+  put(id+'lo',fmt(lo));put(id+'hi',fmt(hi));
+  const lookup=new Map(), arrows=[], occupied=new Set();
+  f.cells.forEach(([i,j],k)=>{
+   const x=X(xs[i]),y=Y(ys[j+1]),right=X(xs[i+1]),bottom=Y(ys[j]);
+   const v=metrics[k],cx=(x+right)/2,cy=(y+bottom)/2;
+   ctx.fillStyle=v==null?'#668194':color(hi===lo?0:(v-lo)/(hi-lo));
+   ctx.fillRect(x,y,right-x+.45,bottom-y+.45);
+   lookup.set(j*xs.length+i,k);
+   const [,a,b]=values[k], mag=Math.hypot(a,b);
+   const bin=Math.round(cx/29)+','+Math.round(cy/29);
+   if(isJ && mag>hi*.025 && !occupied.has(bin) && cx>Math.round(cx/29)*29-2 && cy>Math.round(cy/29)*29-2){
+    arrows.push([cx,cy,a/mag,-b/mag]);occupied.add(bin)
+   }
+  });
+  function arrow(x,y,dx,dy){
+   ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(dy,dx));ctx.strokeStyle='#102b40';ctx.lineWidth=1.6;
+   ctx.beginPath();ctx.moveTo(-6,0);ctx.lineTo(6,0);ctx.moveTo(2,-3);ctx.lineTo(6,0);ctx.lineTo(2,3);ctx.stroke();ctx.restore()
+  }
+  arrows.forEach(a=>arrow(...a));
+  const labels=new Map();
+  function label(p){
+   if(!p.center_mm)return;
+   labels.set(p.id,[X(p.center_mm[0]),Y(p.center_mm[1]),pad(p)])
+  }
+  channels.forEach((ch,i)=>{
+   const p=ch.positive, t=m.terminals[ch.node];
+   ctx.fillStyle='#668194';ctx.beginPath();
+   for(const ring of ch.positive_copper.coordinates){ring.forEach(([x,y],k)=>k?ctx.lineTo(X(x),Y(y)):ctx.moveTo(X(x),Y(y)));ctx.closePath()}
+   ctx.fill('evenodd');
+   const x=X(p.center_mm[0]),y=Y(p.center_mm[1]),u=X(t.center_mm[0]),v=Y(t.center_mm[1]);
+   ctx.setLineDash([4,3]);ctx.strokeStyle='#effbff';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();ctx.setLineDash([]);
+   const sign=Math.sign(all[index].actual_a[i]*ch.direction);
+   if(sign){
+    ctx.save();ctx.translate((x+u)/2,(y+v)/2);ctx.fillStyle='#f8f7da';ctx.beginPath();ctx.arc(0,0,8,0,Math.PI*2);ctx.fill();
+    arrow(0,0,sign*(u-x),sign*(v-y));ctx.restore()
+   }
+   label(p);label(ch.sense_plus);label(ch.sense_minus)
+  });
+  if(m.terminals[1].edge_mm){
+   const [[a,b],[c,d]]=m.terminals[1].edge_mm;
+   ctx.strokeStyle='#effbff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(X(a),Y(b));ctx.lineTo(X(c),Y(d));ctx.stroke();
+   labels.set(null,[X((a+c)/2),Y((b+d)/2),'0 V'])
+  }
+  m.terminals.forEach(label);
+  for(const [x,y,name] of labels.values()){
+   ctx.font='600 12px Segoe UI,Microsoft YaHei';ctx.textAlign='center';ctx.textBaseline='middle';
+   const box=ctx.measureText(name).width+9;
+   ctx.fillStyle='#102b40ed';ctx.fillRect(x-box/2,y-9,box,18);ctx.fillStyle='#fff';ctx.fillText(name,x,y)
+  }
+  const reset=()=>put(id+'read',isJ?'峰值 '+fmt(hi)+' A/mm²':'电位差 '+fmt(hi-lo)+' mV');
+  reset();cv.onmouseleave=reset;
+  cv.onmousemove=e=>{
+   const i=xs.findIndex(x=>X(x)>e.offsetX)-1,j=ys.findIndex(y=>Y(y)<e.offsetY)-1;
+   const k=lookup.get(j*xs.length+i);
+   if(i<0||j<0||k==null)return reset();
+   const [v,a,b]=values[k];
+   put(id+'read','('+fmt((xs[i]+xs[i+1])/2,5)+', '+fmt((ys[j]+ys[j+1])/2,5)+') mm　'+(isJ?(a==null?'理想电极':'J = ('+fmt(a,4)+', '+fmt(b,4)+') A/mm²'):fmt(v*1000)+' mV'))
+  }
+ }
+ function select(index,target){
+  menu.value=index;
+  const c=all[index], checks=c.checks, readings=c.readings;
+  Array.from(table.rows).forEach((tr,i)=>tr.classList.toggle('selected',i===index));
+  target??=readings.findIndex(r=>!r.actual_a && r.absolute_error_a>0);
+  if(target<0)target=readings.reduce((k,r,i)=>r.absolute_error_a>readings[k].absolute_error_a?i:k,0);
+  const focus=readings[target], ch=channels[target];
+  $('focus').replaceChildren(el('strong',focus.name+' 路读数 '+fmt(focus.indicated_a)+' A'),
+   el('div','实际 '+fmt(focus.actual_a)+' A，分流压降 '+fmt(focus.shunt_v*1000)+' mV。'+pad(m.terminals[ch.node])+' 至 '+pad(ch.sense_minus)+' 的铜箔压降为 '+fmt(focus.copper_v*1000)+' mV，按 '+fmt(ch.ohm*1000)+' mΩ 折算为 '+signed(focus.error_a)+' A 偏差。'));
+  if(channels.every(port=>port.node===ch.node)){
+   $('focus').append(el('div','共用回流铜阻 '+fmt(last.transfer_ohm[target][target]*1000)+' mΩ，合计流向出口的电流为 '+fmt(-checks.sink_a)+' A。'))
+  }
+  const tab=$('detail').tBodies[0], err=$('errors').tBodies[0];
+  tab.replaceChildren();err.replaceChildren();
+  readings.forEach((r,i)=>{
+   row(tab,[r.name,fmt(r.actual_a),fmt(r.indicated_a),fmt(r.absolute_error_a),r.relative_error==null?'—':signed(r.relative_error*100)+'%']);
+   const cross=last.matrix[i].reduce((sum,v,j)=>i===j?sum:sum+v*c.actual_a[j],0);
+   row(err,[r.name,fmt(r.shunt_v*1000),fmt(r.copper_v*1000),fmt(r.measured_v*1000),signed(last.gain_error[i]*r.actual_a),signed(cross),fmt(checks.shunt_power_w[i]*1000)])
+  });
+  put('energy','输入 '+fmt(checks.input_power_w*1000)+' mW　/　铜损 '+fmt(checks.copper_power_w*1000)+' mW　/　总耗散 '+fmt(checks.network_power_w*1000)+' mW　/　功率相对差 '+sci(checks.power_relative_error));
+  put('flow','公共出口流出 '+fmt(-checks.sink_a)+' A');
+  plot('v',index);plot('j',index)
+ }
+ menu.onchange=()=>select(+menu.value);
+ const start=last.cases.findIndex(c=>c.readings.some(r=>!r.actual_a&&r.absolute_error_a>0));
+ select(Math.max(0,start));
+ window.addEventListener('resize',()=>{plot('v',+menu.value);plot('j',+menu.value)});
+}
+</script>
+</body>
+</html>

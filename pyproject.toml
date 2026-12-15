@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kelvinscope"
-version = "0.3.4"
-description = "离线解析嘉立创 EDA 专业版工程，求解单层直流网络和分层薄片与镀孔耦合模型"
+version = "0.4.0"
+description = "解析嘉立创 EDA 专业版工程，求解单层直流响应矩阵和分层薄片与镀孔耦合模型"
 requires-python = ">=3.11"
 dependencies = ["shapely>=2.1,<3", "numpy>=1.26,<3", "scipy>=1.11,<2"]
 

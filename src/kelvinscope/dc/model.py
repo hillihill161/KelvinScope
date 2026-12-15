@@ -30,23 +30,23 @@ def scalar(value, name, *, signed=False):
     return float(value)
 
 
-def options(data, *, stacked=False):
+def options(data, *, stacked=False, response=False):
     required = {
         "pcb",
         "net",
-        "source",
         "sink",
-        "current_a",
         "rho_ohm_m",
         "steps_mm",
     }
+    required.update(("channels", "cases_a") if response else ("source", "current_a"))
+    optional = set() if response else {"probes", "series_shunt"}
     if not stacked:
         required.update(("layer", "thickness_um"))
     if not isinstance(data, dict):
         raise DCError("CONFIG", "需要 JSON 对象")
     if missing := required - data.keys():
         raise DCError("MISSING", "缺少参数 " + ", ".join(sorted(missing)))
-    if extra := data.keys() - required - {"probes", "series_shunt"}:
+    if extra := data.keys() - required - optional:
         raise DCError("CONFIG", "未知字段 " + ", ".join(sorted(extra)))
     for field in ("pcb", "net"):
         if not isinstance(data[field], str) or not data[field].strip():
@@ -55,8 +55,9 @@ def options(data, *, stacked=False):
         if type(data["layer"]) != int or data["layer"] <= 0:
             raise DCError("CONFIG", "layer 应为正整数")
         scalar(data["thickness_um"], "thickness_um")
-    for field in ("rho_ohm_m", "current_a"):
-        scalar(data[field], field, signed=field == "current_a")
+    scalar(data["rho_ohm_m"], "rho_ohm_m")
+    if not response:
+        scalar(data["current_a"], "current_a", signed=True)
     steps = data["steps_mm"]
     if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
         raise DCError("MESH_STEP", "steps_mm 需要 1 至 8 档网格")
@@ -87,6 +88,12 @@ class Domain:
     sink: Contact
     probes: dict[str, Contact]
     series: dict | None
+    extra_sources: tuple[Contact, ...] = ()
+
+    @property
+    def terminals(self):
+        # 保留单路节点 0、1 的语义。新入口从 2 开始编号。
+        return (self.source, self.sink, *self.extra_sources)
 
 
 def pad_contact(board, net, layer, selector):
@@ -156,8 +163,7 @@ def contact(board, net, layer, selector):
     return Contact(line, {"edge_mm": pair, "layer": layer, "net": net}, found[0])
 
 
-def domain(board, config):
-    options(config)
+def check_layer(board, config):
     if config["pcb"] not in (board["name"], board["uuid"]):
         raise DCError("PCB", "目标 PCB 不匹配")
     if board["blocked"]:
@@ -176,6 +182,12 @@ def domain(board, config):
         p["net"] == net and p["plated"] for p in board["pads"] + board["vias"]
     ):
         raise DCError("MULTILAYER", "目标网络存在跨层或镀孔路径，超出单层模型")
+
+
+def domain(board, config):
+    options(config)
+    check_layer(board, config)
+    net, layer = config["net"], config["layer"]
     src, sink = (contact(board, net, layer, config[k]) for k in ("source", "sink"))
     if src.island != sink.island:
         raise DCError(

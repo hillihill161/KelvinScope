@@ -51,8 +51,7 @@ def axis(values, step):
 def discretize(domain: Domain, step: float) -> Grid:
     parts = [
         domain.copper,
-        domain.source.geometry,
-        domain.sink.geometry,
+        *(s.geometry for s in domain.terminals),
         *(s.geometry for s in domain.probes.values()),
     ]
     coords = []
@@ -86,7 +85,7 @@ def discretize(domain: Domain, step: float) -> Grid:
 
     inside = mask(domain.copper)
     nodes = np.full(inside.shape, -1, dtype=np.int64)
-    for i, terminal in enumerate((domain.source, domain.sink)):
+    for i, terminal in enumerate(domain.terminals):
         if not terminal.edge:
             electrode = mask(terminal.geometry)
             if (electrode & ~inside).any():
@@ -95,7 +94,7 @@ def discretize(domain: Domain, step: float) -> Grid:
     free = inside & (nodes < 0)
     if not free.any():
         raise DCError("EMPTY_DOMAIN", "没有可求解的有限电阻铜单元")
-    nodes[free] = np.arange(free.sum()) + 2
+    nodes[free] = np.arange(free.sum()) + len(domain.terminals)
     return Grid(
         x, y, nodes, {name: mask(p.geometry) for name, p in domain.probes.items()}
     )
@@ -108,7 +107,7 @@ def faces(grid: Grid, domain: Domain, sheet_s: float, *, horizontal: bool) -> Br
     )
     left = np.pad(n, ((0, 0), (1, 0)), constant_values=-1)
     right = np.pad(n, ((0, 0), (0, 1)), constant_values=-1)
-    for idx, contact in enumerate((domain.source, domain.sink)):
+    for idx, contact in enumerate(domain.terminals):
         if not contact.edge:
             continue
         coords = sh.get_coordinates(contact.geometry)
@@ -126,7 +125,8 @@ def faces(grid: Grid, domain: Domain, sheet_s: float, *, horizontal: bool) -> Br
     a, b = left[active], right[active]
     width = np.diff(y)[row]
     dx = np.pad(np.diff(x), (1, 1))
-    distance = (dx[col] * (a >= 2) + dx[col + 1] * (b >= 2)) * 0.5
+    first_free = len(domain.terminals)
+    distance = (dx[col] * (a >= first_free) + dx[col + 1] * (b >= first_free)) * 0.5
     if (distance <= 0).any():
         raise DCError("SHORT", "两理想端子间没有有限电阻")
     return Branches(a, b, sheet_s * width / distance, active)

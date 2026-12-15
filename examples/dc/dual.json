@@ -1,0 +1,32 @@
+{
+  "pcb": "K03-dual",
+  "net": "RET",
+  "layer": 1,
+  "sink": {"pad": "K2"},
+  "rho_ohm_m": 1.75e-8,
+  "thickness_um": 35,
+  "steps_mm": [0.508, 0.254, 0.127],
+  "channels": [
+    {
+      "name": "A", "direction": 1, "ohm": 0.005,
+      "positive": {"net": "IA", "pad": "PA"},
+      "source": {"pad": "K1"},
+      "sense_plus": {"pad": "PA"}, "sense_minus": {"pad": "KA"}
+    },
+    {
+      "name": "B", "direction": 1, "ohm": 0.005,
+      "positive": {"net": "IB", "pad": "PB"},
+      "source": {"pad": "K1"},
+      "sense_plus": {"pad": "PB"}, "sense_minus": {"pad": "K2"}
+    }
+  ],
+  "cases_a": [
+    {"A": 0, "B": 0},
+    {"A": 0, "B": 5},
+    {"A": 10, "B": 0},
+    {"A": 10, "B": 5},
+    {"A": -10, "B": -5},
+    {"A": 3.25, "B": -7.5},
+    {"A": 5, "B": -5}
+  ]
+}

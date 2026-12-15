@@ -41,6 +41,20 @@ def export_dc(result: dict, folder: str | Path):
     if any("sampling" in x for x in result.get("levels", [])):
         fields += ["indicated_a", "error_a", "absolute_error_a"]
     fem = result["schema"] == "kelvinscope.fem.1"
+    response = result["schema"] == "kelvinscope.response.1"
+    if response:
+        fields = [
+            "step_mm",
+            "cells",
+            "nodes",
+            "relative_change",
+            "max_kcl_per_a",
+            "imbalance_per_a",
+            "power_relative_error",
+            "max_difference_a",
+        ]
+        for i, _ in enumerate(result.get("order", [])):
+            fields.extend(f"M_{i + 1}_{j + 1}" for j in range(len(result["order"])))
     if fem:
         fields = [
             name
@@ -52,11 +66,16 @@ def export_dc(result: dict, folder: str | Path):
     writer = csv.DictWriter(table, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()
     for row in result.get("levels", []):
-        writer.writerow({**row, **row.get("sampling", {})})
+        values = {**row, **row.get("sampling", {})}
+        if response:
+            for i, entries in enumerate(row["matrix"], 1):
+                values.update(
+                    {f"M_{i}_{j}": value for j, value in enumerate(entries, 1)}
+                )
+        writer.writerow(values)
     data = serialize(result)
-    template = (
-        Path(__file__).with_name("fem.html" if fem else "dc.html").read_text("utf8")
-    )
+    filename = "response.html" if response else "fem.html" if fem else "dc.html"
+    template = Path(__file__).with_name(filename).read_text("utf8")
     for name, headers in (
         (
             "layers",
@@ -145,8 +164,11 @@ def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
             if err["code"] in ("CONFIG", "MISSING", "PARAMETER", "MESH_STEP", "INPUT")
             else 1
         )
+        response = isinstance(settings, dict) and (
+            "channels" in settings or "cases_a" in settings
+        )
         result = {
-            "schema": "kelvinscope.dc.1",
+            "schema": "kelvinscope.response.1" if response else "kelvinscope.dc.1",
             "version": __version__,
             "status": "rejected",
             "error": err,
@@ -156,7 +178,22 @@ def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
         print(str(exc), file=sys.stderr)
     result["config_sha256"] = digest
     export_dc(result, output)
-    if "levels" in result:
+    if "order" in result:
+        print(f"{result['board']['name']}  {settings['net']}  层 {settings['layer']}")
+        print("响应矩阵（行读数，列激励）", *result["order"])
+        last = result["levels"][-1]
+        for name, row in zip(result["order"], last["matrix"]):
+            print(name, *(f"{value:.9g}" for value in row))
+        for case in last["cases"]:
+            print(
+                "实际 A",
+                *case["actual_a"],
+                "  读数 A",
+                *(f"{v:.9g}" for v in case["indicated_a"]),
+            )
+        if result["status"] == "review":
+            print("请复核响应矩阵网格收敛，暂不验收", file=sys.stderr)
+    elif "levels" in result:
         unit = "三角形" if result["schema"] == "kelvinscope.fem.1" else "格"
         print(
             f"{result['board']['name']}  {settings['net']}  层 {settings.get('layer', result['board'].get('stack'))}  {settings['current_a']} A"

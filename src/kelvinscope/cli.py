@@ -18,13 +18,15 @@ def main(argv=None):
     )
     cli.add_argument("--version", action="version", version=__version__)
     sub = cli.add_subparsers(dest="cmd", required=True)
-    solve = sub.add_parser("solve", help="求解单层直流网络或分层铜箔与孔壁耦合模型")
+    solve = sub.add_parser(
+        "solve", help="求解单层直流网络、响应矩阵或分层铜箔与孔壁耦合模型"
+    )
     solve.add_argument("path", type=Path, help=".eprj3 / .eprj2 工程入口或目录")
     solve.add_argument(
         "--config",
         type=Path,
         required=True,
-        help="直流工况 JSON，含明确的 PCB 和两端口",
+        help="直流工况 JSON，含 PCB 与两端口或多路 channels 和公共 sink",
     )
     solve.add_argument("-o", "--output", type=Path, required=True, help="独立输出目录")
     solve.add_argument("--pour-proof", type=Path, help="可信的同版重铺复验 JSON")

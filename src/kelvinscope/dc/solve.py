@@ -64,16 +64,9 @@ def series_metrics(sol, spec, probes, current):
     }
 
 
-def compute_level(model, cfg, step, sheet_s, reference, previous):
-    grid = discretize(model, step)
-    sol = solve_network(grid, model, sheet_s)
-    r = float(sol.voltage[0])
-    current = cfg["current_a"]
-    nodes = grid.nodes
-    finite = nodes >= 2
-    potential = sol.voltage[np.maximum(nodes, 0)] * current
+def density(grid, sol, thickness_um, current=1.0):
     # 电流采用相对两个面的有向通量均值，除以面宽和实际铜厚。
-    t_mm = cfg["thickness_um"] * 1e-3
+    t_mm = thickness_um * 1e-3
     jx = (
         (sol.flux_x[:, :-1] + sol.flux_x[:, 1:])
         * current
@@ -84,6 +77,18 @@ def compute_level(model, cfg, step, sheet_s, reference, previous):
         * current
         / (2 * t_mm * np.diff(grid.x)[None, :])
     )
+    return jx, jy
+
+
+def compute_level(model, cfg, step, sheet_s, reference, previous):
+    grid = discretize(model, step)
+    sol = solve_network(grid, model, sheet_s)
+    r = float(sol.voltage[0])
+    current = cfg["current_a"]
+    nodes = grid.nodes
+    finite = nodes >= 2
+    potential = sol.voltage[np.maximum(nodes, 0)] * current
+    jx, jy = density(grid, sol, cfg["thickness_um"], current)
     probes = {
         name: float(np.average(potential[mask], weights=grid.area[mask]))
         for name, mask in grid.probe_masks.items()
@@ -132,6 +137,10 @@ def compute_level(model, cfg, step, sheet_s, reference, previous):
 
 
 def solve_board(board: dict, settings: dict) -> dict:
+    if isinstance(settings, dict) and ("channels" in settings or "cases_a" in settings):
+        from .response import solve_response
+
+        return solve_response(board, settings)
     if isinstance(settings, dict) and (
         "stackup" in settings or settings.get("engine") == "fem"
     ):
@@ -240,7 +249,11 @@ def solve_board(board: dict, settings: dict) -> dict:
 
 
 def solve_project(path: str | Path, settings: dict, *, pour_proof=None) -> dict:
-    if isinstance(settings, dict) and (
+    if isinstance(settings, dict) and ("channels" in settings or "cases_a" in settings):
+        from .response import response_options
+
+        response_options(settings)
+    elif isinstance(settings, dict) and (
         "stackup" in settings or settings.get("engine") == "fem"
     ):
         from .stack import fem_options
