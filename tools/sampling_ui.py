@@ -75,6 +75,29 @@ def check(folder):
             page.click('[data-mode="j"]')
             assert "A·mm" in page.inner_text("#legend")
             assert page.locator("#pcb").screenshot() != v
+            if "attribution" in level:
+                page.select_option("#cases", str(j))
+                page.click('[data-mode="e"]')
+                page.select_option("#layer", "0")
+                assert "误差贡献" in page.inner_text("#legend")
+                integral = page.evaluate("""() => heat.reduce((sum,{p,values}) =>
+                    sum+p.triangles.reduce((s,[a,b,c],i)=>{
+                        const [x,y,z]=[p.xy_mm[a],p.xy_mm[b],p.xy_mm[c]];
+                        const area=Math.abs((y[0]-x[0])*(z[1]-x[1])-(z[0]-x[0])*(y[1]-x[1]))/2;
+                        return s+values[i]*area
+                    },0),0)""")
+                copper = sum(
+                    level["attribution"]["copper_ma_per_a"][j][col] * current
+                    for col, current in enumerate(level["cases"][j]["actual_a"])
+                )
+                assert abs(integral - copper) < 1e-7
+                assert page.locator("#questions article").count() == 5
+                assert page.locator("#questions a").count() == 5
+                page.locator("#attribution tbody tr").first.click()
+                assert "有符号误差贡献" in page.inner_text("#detail")
+                assert page.evaluate("mode") == "e"
+                page.screenshot(path=folder / f"error-{j}.png")
+                page.click('[data-mode="j"]')
             for k, layer in enumerate(result["board"]["stack"], 1):
                 page.select_option("#layer", str(k))
                 absent = not any(
@@ -106,6 +129,11 @@ def check(folder):
         page.click("#fit")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.screenshot(path=folder / "mobile.png")
+        if "attribution" in level:
+            page.goto((folder / "dc.html").resolve().as_uri() + "#channel=1&case=1&mode=e")
+            page.reload()
+            assert page.evaluate("[ch,ci,mode]") == [1, 1, "e"]
+            assert "误差贡献" in page.inner_text("#legend")
         assert not errors, errors
         print("PASS pan, zoom, JSON bytes, offline 1340/390, no JS errors", folder)
         browser.close()

@@ -194,6 +194,74 @@ def test_scaling_and_position(factory):
     )
 
 
+@pytest.mark.parametrize("via", [False, True])
+def test_local_error_matches_independent_segments(factory, via):
+    cfg = config()
+    wall = 0.0
+    if via:
+        cfg["via_plating_um"] = 20
+        cfg["channels"][0]["sources"] = [
+            dict(port("X", "back", 2), weight=0.5),
+            dict(port("X", "Xs"), weight=0.5),
+        ]
+        cfg["channels"][0]["sense_plus"] = port("X", "back", 2)
+        wall = cfg["rho_ohm_m"] * 1.5e-3 / (math.pi * 20e-6 * (10 * MIL * 1e-3 + 20e-6))
+    data = solve_board(coupon(factory, via), cfg)
+    last = data["levels"][-1]
+    attr = last["attribution"]
+    # The independent series strips have known signed transfer contributions.
+    expected = {
+        "X": [[100, 0], [0, 0]],
+        "Y": [[0, 0], [0, 62.5]],
+        "R": [[40, 40], [25, 25]],
+    }
+    sums = {net: np.zeros((2, 2)) for net in expected}
+    for patch in data["field"]:
+        for i in range(2):
+            for j in range(2):
+                values = patch["error_ma_per_a"][i][j]
+                if values is not None:
+                    assert len(values) == len(patch["triangles"])
+                    sums[patch["net"]][i, j] += sum(values)
+    for net, reference in expected.items():
+        np.testing.assert_allclose(sums[net], reference, atol=1e-8)
+    np.testing.assert_allclose(attr["barrel_ma_per_a"], [[0.5 * wall / 0.005 * 1000, 0], [0, 0]], atol=1e-8)
+    np.testing.assert_allclose(attr["shunt_ma_per_a"], 0, atol=1e-8)
+    np.testing.assert_allclose(attr["total_ma_per_a"], 1000 * (independent(wall * 0.5) - np.eye(2)), atol=1e-8)
+    np.testing.assert_allclose(sum(np.array(r["matrix_ma_per_a"]) for r in attr["regions"]), attr["copper_ma_per_a"], atol=1e-8)
+    assert attr["closure_ma_per_a"] < 1e-8
+    assert attr["adjoint_residual"] < 1e-8
+    for case in last["cases"]:
+        np.testing.assert_allclose(np.array(attr["total_ma_per_a"]) @ case["actual_a"], [r["error_ma"] for r in case["readings"]], atol=1e-8)
+
+
+def test_local_error_sign_and_ideal_sense(factory):
+    cfg = config()
+    cfg["channels"][0]["direction"] = -1
+    result = solve_board(coupon(factory), cfg)
+    attr = result["levels"][-1]["attribution"]
+    assert attr["copper_ma_per_a"][0][1] == pytest.approx(-40)
+    assert attr["copper_ma_per_a"][1][0] == pytest.approx(-25)
+    cfg["channels"][0].update(sense_plus=port("X", "Xp"), sense_minus=port("R", "neg"))
+    ideal = solve_board(coupon(factory), cfg)["levels"][-1]["attribution"]
+    np.testing.assert_allclose(ideal["total_ma_per_a"][0], 0, atol=1e-8)
+
+
+def test_local_error_wrong_sum_rejected(factory, monkeypatch):
+    original = differential.decompose
+
+    def bad(*args):
+        args = list(args)
+        matrix = np.array(args[-1])
+        matrix[0, 0] += 0.001
+        args[-1] = matrix
+        return original(*args)
+
+    monkeypatch.setattr(differential, "decompose", bad)
+    with pytest.raises(DCError, match="ATTRIBUTION"):
+        solve_board(coupon(factory), config())
+
+
 def test_swapped_inputs_and_reference(factory):
     b = coupon(factory)
     cfg = config()

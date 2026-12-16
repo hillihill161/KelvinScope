@@ -9,6 +9,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import splu
 
 from .. import __version__
+from .attribution import decompose
 from .fem import conductance, mesh_contacts
 from .model import DCError, scalar
 from .network import TOL
@@ -197,7 +198,11 @@ def assemble(m, cfg, mesh, scale):
             solution["external_balance_a"] = -sum(
                 float(x) * c["direction"] for x, c in zip(actual, channels)
             )
-        return solution, fields
+        return solution, fields, v
+
+    def attribute(potentials, matrix):
+        return decompose(mat, solver, keep, labels, patches, walls, shunts, probes,
+                         channels, potentials, matrix)
 
     return solve, {
         "nodes": n,
@@ -207,7 +212,7 @@ def assemble(m, cfg, mesh, scale):
         "groups": [int(labels[ends[c["sink"]]]) for c in channels],
         "electrode_nodes": ends,
         "barrels": walls,
-    }
+    }, attribute
 
 
 def responses(m, cfg, mesh, step, final=False, variation=None):
@@ -221,13 +226,15 @@ def responses(m, cfg, mesh, step, final=False, variation=None):
                 a["thickness_um"] + b["thickness_um"]
             ) * scale["copper"] * 0.0005:
                 raise DCError("STACK", "敏感性工况中铜层重叠")
-    solve, info = assemble(m, cfg, mesh, scale)
+    solve, info, attribute = assemble(m, cfg, mesh, scale)
     order = [c["name"] for c in m.channels]
-    units, columns = [], []
+    units, columns, potentials = [], [], []
     for x in np.eye(len(order)):
-        unit, fields = solve(x, final)
+        unit, fields, voltage = solve(x, final)
         units.append(unit)
         columns.append(fields)
+        if final:
+            potentials.append(voltage)
     matrix = np.array([u["indicated_a"] for u in units]).T
     gains = matrix.diagonal() - 1
     coupling = [
@@ -244,7 +251,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None):
     cases = []
     for case in cfg["cases_a"]:
         currents = np.array([case[k] for k in order], float)
-        direct, _ = solve(currents, False)
+        direct, _, _ = solve(currents, False)
         pred = matrix @ currents
         diff = float(abs(pred - direct["indicated_a"]).max())
         if not np.isfinite(diff) or diff > TOL * float(abs(currents).max()):
@@ -272,6 +279,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None):
     )
     field = []
     if final:
+        row["attribution"], contributions = attribute(potentials, matrix)
         for idx, p in enumerate(patches):
             field.append(
                 {
@@ -282,6 +290,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None):
                     "triangles": p.tri.tolist(),
                     "ideal_triangles": np.flatnonzero(p.ideal).tolist(),
                     "units": [col[idx] for col in columns],
+                    "error_ma_per_a": contributions[idx],
                 }
             )
     return row, field

@@ -10,6 +10,7 @@ small,.muted{color:#546c78;font-size:12px}.badge{padding:5px 12px;border-radius:
 section,.card{border:1px solid #d7e1e4;border-radius:12px;background:white;overflow:hidden}
 section{margin-top:14px;padding:18px 20px}.right{margin-left:auto}
 .cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(270px,1fr))}
+.answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.answers article{background:#f5f9fa}.answers a{color:#006e73}
 .card{padding:12px 18px;text-align:left;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px}
 .card strong{font-size:24px;font-weight:600;letter-spacing:-.5px}.card small{display:block}.card.active{border-color:#0b8b8b;box-shadow:inset 4px 0 #0b8b8b}
 b.em,.em{color:#006e73}button,select{color:inherit;background:white;border:1px solid #cad8dd;border-radius:6px;padding:6px 11px;font:inherit;cursor:pointer;max-width:100%}
@@ -32,8 +33,9 @@ summary{cursor:pointer}code{overflow-wrap:anywhere}#note{font-size:13px;color:#4
 <header><div class="logo">K</div><div><h1>KelvinScope　差分采样分析</h1><div id="meta" class="muted"></div></div>
 <span class="badge right" id="state"></span><button id="download">导出 JSON ↓</button></header>
 <div id="cards" class="cards"></div>
+<section><h2>五项工程核查　<small>随通道与工况切换，结论限当前参数与边界</small></h2><div id="questions" class="answers"></div></section>
 <section><div class="toolbar"><select id="channel" aria-label="通道"></select><select id="cases" aria-label="工况"></select><select id="layer" aria-label="铜层"></select>
-<button data-mode="board" class="on">线路</button><button data-mode="v">电位</button><button data-mode="j">电流密度</button>
+<button data-mode="board" class="on">线路</button><button data-mode="v">电位</button><button data-mode="j">电流密度</button><button data-mode="e">误差贡献</button>
 <button class="right" id="locate">定位采样</button><button id="fit">整板</button><button id="out">−</button><button id="zoom">＋</button></div>
 <div class="grid"><div id="canvasbox"><canvas id="pcb"></canvas><span class="float" id="readout"></span><div id="legend"></div></div>
 <aside><article id="chain"></article><article id="drops"></article><article id="detail">点击焊盘、器件或场图查看位置和参数</article></aside></div>
@@ -41,6 +43,8 @@ summary{cursor:pointer}code{overflow-wrap:anywhere}#note{font-size:13px;color:#4
 <section><h2>工况与读数　<small>电流方向按各路配置，点击行切换场图</small></h2><div id="results" class="scroll"></div>
 <p class="note">附加项按放大器原始差分方向列出。实际差分 = 理想差分 + 正端附加 + 负端附加。读数再按方向与极性归一，零电流的相对偏差留空。</p></section>
 <section><h2>独立激励与响应矩阵</h2><div class="scroll" id="matrix"></div><p class="note" id="coupling"></p></section>
+<section id="local"><h2>误差位置与贡献　<small>当前通道和工况，点击定位</small></h2><div id="attribution" class="scroll"></div><p id="attribution-check" class="note"></p>
+<p class="note">以实际场和误差泛函伴随场的双线性积，将有符号读数偏差分配到铜单元与孔段。铜单元按中心所在的 1 mm 方格汇总，表中列出幅值最大的 24 项。全部项目见 JSON，正负贡献均保留。热图为单位面积贡献，积分后才是偏差。它描述当前离散模型，尚未验收局部空间收敛，也不能直接预测删铜或改线后的结果。</p></section>
 <section><h2>过孔与镀通孔　<small>所选通道，按电流幅值排序，点击定位</small></h2><div id="vias" class="scroll"></div>
 <p class="note">孔段电流以顶向底为正，各段压降按同一方向列出。单孔在不同层间的分段电流不可相加。</p></section>
 <section><h2>端点与走线</h2><div id="ports" class="scroll"></div><div id="compare"></div></section>
@@ -58,7 +62,7 @@ const coord=p=>p?p.map(v=>fmt(v,3)).join(', '):'—',pin=p=>(p.ref?p.ref+'.':'')
 const table=(heads,rows,click=false)=>'<table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr '+(click?'class="pick" data-i="'+i+'"':'')+'>'+r.map(s=>'<td>'+esc(s)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
 const options=(id,list)=>$(id).replaceChildren(...list.map((v,i)=>new Option(v,i)));
 const one=(key,val)=>'<div class="line"><span>'+esc(key)+'</span><b>'+esc(val)+'</b></div>';
-const palette=['#344d9f','#1697c0','#4ad5ba','#ffd25c','#f45c40'],modes={board:'线路',v:'电位 / mV',j:'电流密度 / A·mm⁻²'};
+const palette=['#344d9f','#1697c0','#4ad5ba','#ffd25c','#f45c40'],modes={board:'线路',v:'电位 / mV',j:'电流密度 / A·mm⁻²',e:'有符号误差贡献 / mA·mm⁻²'};
 const solutions=[...L.cases,...L.units],colors=['#58d9d2','#f3af61'];
 let ch=0,ci=0,layer=0,mode='board',scale=1,tx=0,ty=0,mark=null,heat=[],lo,hi,paths=[],box=V.bounds;
 $('meta').textContent=D.input.project+'  /  '+B.name+'  ·  '+B.stack.length+' 层  ·  '+B.counts.components+' 个器件  ·  v'+D.version;
@@ -84,15 +88,20 @@ function color(t){let v=Math.max(0,Math.min(1,t))*4,n=Math.min(3,Math.floor(v));
 function buildHeat(){
  heat=[];paths=[];lo=Infinity;hi=-Infinity;let amp=getCase().actual_a;
  if(mode!=='board')for(const p of D.field){
-  if(!seen(p.layer)||!active().regions.includes(V.islands.find(i=>i.id===p.island).region))continue;
+  if(!seen(p.layer)||(mode!=='e'&&!active().regions.includes(V.islands.find(i=>i.id===p.island).region)))continue;
+  if(mode==='e'&&!p.error_ma_per_a)continue;
   const ideal=new Set(p.ideal_triangles),values=new Float64Array(p.triangles.length),cols=p.units.map((u,i)=>u?[u,amp[i]]:null).filter(Boolean);
   p.triangles.forEach(([a,b,c],i)=>{
    let z=0;if(mode==='v'){for(const [u,t] of cols)z+=t*(u.v[a]+u.v[b]+u.v[c])*1000/3}
-   else{if(ideal.has(i)){values[i]=NaN;return}let x=0,y=0;for(const [u,t] of cols){x+=t*u.j_a_mm2[i][0];y+=t*u.j_a_mm2[i][1]}z=Math.hypot(x,y)}
+   else if(mode==='e'){
+    const [pa,pb,pc]=[p.xy_mm[a],p.xy_mm[b],p.xy_mm[c]],area=Math.abs((pb[0]-pa[0])*(pc[1]-pa[1])-(pc[0]-pa[0])*(pb[1]-pa[1]))/2;
+    for(let j=0;j<amp.length;j++)z+=amp[j]*(p.error_ma_per_a[ch][j]?.[i]||0)/area
+   }else{if(ideal.has(i)){values[i]=NaN;return}let x=0,y=0;for(const [u,t] of cols){x+=t*u.j_a_mm2[i][0];y+=t*u.j_a_mm2[i][1]}z=Math.hypot(x,y)}
    values[i]=z;lo=Math.min(lo,z);hi=Math.max(hi,z)
   });heat.push({p,values})
  }
  if(mode==='j'&&heat.length)lo=0;
+ if(mode==='e'&&heat.length){hi=Math.max(Math.abs(lo),Math.abs(hi));lo=-hi}
  heat.sort((a,b)=>B.stack.indexOf(a.p.layer)-B.stack.indexOf(b.p.layer));for(const {p,values} of heat){
   const bins=Array.from({length:129},()=>new Path2D());
   p.triangles.forEach((t,i)=>{
@@ -103,7 +112,7 @@ function buildHeat(){
  }
  const dot=(c,text)=>'<i style="background:'+c+'"></i>'+esc(text);
  $('legend').innerHTML=mode==='board'?dot(colors[0],nets()[0])+dot(colors[1],nets()[1])+dot('#eeff86','高阻取样')+dot('#b5a2ff','输出至 ADC')+dot('#fff','等电位端') :
- heat.length?esc(modes[mode])+'　'+fmt(lo,3)+'<i class="scale"></i>'+fmt(hi,3)+(mode==='j'?'　平方根色阶 · 灰白为理想电极':'　单元平均值'):'本层没有所选支路的载流铜区，未求解';
+ heat.length?esc(modes[mode])+'　'+fmt(lo,3)+'<i class="scale"></i>'+fmt(hi,3)+(mode==='j'?'　平方根色阶 · 灰白为理想电极':mode==='e'?'　正负色阶 · 孔段另列表':'　单元平均值'):'本层没有所选支路的载流铜区，未求解';
  $('note').textContent='滚轮缩放，拖动平移，点击查询。'+(layer?'当前层 L'+layer+'。':'从顶面观察，各层重叠时顶层优先显示。')+'暗色背景为未激励或未纳入模型的网络，未赋零值。'+(mode==='board'?'高亮铜面表示物理范围，实际分流请看电流密度。':'场图由细网格单位解线性叠加。')
 }
 function draw(){
@@ -171,7 +180,7 @@ function inspect(p){
  for(const {p:f,values} of heat){
   const cross=(a,b)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
   const index=f.triangles.findIndex(([a,b,c])=>cross(f.xy_mm[a],f.xy_mm[b])>=0&&cross(f.xy_mm[b],f.xy_mm[c])>=0&&cross(f.xy_mm[c],f.xy_mm[a])>=0);
-  if(index!==-1)html+=one('L'+f.layer+' '+f.net,Number.isNaN(values[index])?'理想电极':fmt(values[index],6)+(mode==='v'?' mV':' A/mm²'))
+  if(index!==-1)html+=one('L'+f.layer+' '+f.net,Number.isNaN(values[index])?'理想电极':fmt(values[index],6)+(mode==='v'?' mV':mode==='e'?' mA/mm²':' A/mm²'))
  }
  $('detail').innerHTML=html;draw()
 }
@@ -200,9 +209,33 @@ function matrix(){
  }
  $('scope').innerHTML='<div class="scroll">'+table(['铜层','中心深度 mm','铜厚 µm','所选铜区数量'],C.stackup.map(s=>[s.layer,s.z_mm,s.thickness_um,D.field.filter(p=>p.layer===s.layer).length]))+'</div><p class="note">ρ = '+esc(C.rho_ohm_m)+' Ω·m　孔壁 '+esc(C.via_plating_um)+' µm　PCB '+esc(B.uuid)+'</p>'+Object.values(C.origins||{}).map(v=>'<p class="note">'+esc(v)+'</p>').join('')+'<details><summary>输入与诊断</summary><code>'+esc(JSON.stringify({config:D.config_sha256,files:D.input.sha256,proof:D.input.pour_proof?.sha256,diagnostics:D.diagnostics.map(x=>x.code+' '+x.message),mesh:M.corrections}))+'</code></details>';
 }
+function localError(){
+ const a=L.attribution,s=getCase();
+ if(!a){$('attribution').textContent='此报告未计算局部贡献，请重新求解生成。';return}
+ const dot=row=>row.reduce((z,v,j)=>z+v*s.actual_a[j],0);
+ const rows=a.regions.map(r=>({...r,value:dot(r.matrix_ma_per_a[ch])}));
+ L.barrels.forEach((v,i)=>rows.push({...v,kind:'barrel',value:dot(a.via_ma_per_a[i][ch])}));
+ rows.sort((x,y)=>Math.abs(y.value)-Math.abs(x.value));
+ const shown=rows.filter(r=>r.value!==0).slice(0,24);
+ $('attribution').innerHTML=shown.length?table(['类型','网络','层','方格或孔中心 mm','贡献 mA'],shown.map(r=>[r.kind==='copper'?'铜区 1 mm 方格':'孔 '+r.id,r.net,r.kind==='copper'?'L'+r.layer:r.from_layer+' → '+r.to_layer,coord(r.center_mm),fmt(r.value,6)]),true):'当前工况误差贡献为零。';
+ const cu=dot(a.copper_ma_per_a[ch]),via=dot(a.barrel_ma_per_a[ch]),sh=dot(a.shunt_ma_per_a[ch]),sum=dot(a.total_ma_per_a[ch]);
+ $('attribution-check').textContent='全部铜单元 '+fmt(cu,6)+' mA，全部孔段 '+fmt(via,6)+' mA，理想分流支路 '+fmt(sh,6)+' mA，合计 '+fmt(sum,6)+' mA，直接读数偏差 '+fmt(s.readings[ch].error_ma,6)+' mA。单位激励闭合差 '+fmt(a.closure_ma_per_a,9)+' mA/A，伴随残差 '+fmt(a.adjoint_residual,9)+'。';
+ $('attribution').querySelectorAll('tr.pick').forEach((tr,i)=>tr.onclick=()=>{
+  const r=shown[i];layer=r.layer??r.from_layer;mode='e';document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));refresh();focus(r.center_mm,2);
+  $('detail').innerHTML='<b>'+esc(r.net)+' · '+(r.kind==='copper'?'1 mm 方格':'孔段')+'</b>'+one('方格或孔中心 mm',coord(r.center_mm))+one('有符号误差贡献',fmt(r.value,6)+' mA');$('canvasbox').scrollIntoView({block:'center'})
+ })
+}
 function refresh(){
  $('channel').value=ch;$('cases').value=ci;$('layer').value=layer?B.stack.indexOf(layer)+1:0;
  const c=active(),s=getCase(),r=s.readings[ch],spec=C.channels[ch],end=M.electrodes[c.shunt[0]];
+ const cross=L.coupling_ma_per_a[ch].map((v,j)=>v==null?'':D.order[j]+' → '+c.name+' '+fmt(v,5)+' mA/A').filter(Boolean).join('，');
+ $('questions').innerHTML=[
+  ['1　取样位置是否合理','已定位 '+pin(c.sense_plus)+' 和 '+pin(c.sense_minus)+'。当前接触模型的增益偏差为 '+fmt(L.gain_error_pct[ch],4)+'%。取样合理性还需结合分流端头接触定义与实际工况判断。','ports','查看端口与交点'],
+  ['2　大电流影响多少','当前输入 '+fmt(r.actual_a,3)+' A，正端附加 '+fmt(r.extra_plus_v*1e6,3)+' µV，负端附加 '+fmt(r.extra_minus_v*1e6,3)+' µV。固定电阻率模型中的偏差随电流线性变化。','results','查看压降与读数'],
+  ['3　理论会读到多少','当前输入 '+fmt(r.actual_a,3)+' A，归一等效读数 '+fmt(r.indicated_a,6)+' A，偏差 '+fmt(r.error_ma,3)+' mA。实际放大器、ADC 与固件换算另行核对。','results','查看全部工况'],
+  ['4　两路是否相互影响',cross||'本配置只有一个通道。','matrix','查看响应矩阵'],
+  ['5　哪段铜贡献误差',L.attribution?'已用伴随场将读数偏差分解到铜单元与孔段，并核对贡献总和。点击贡献表可定位，正负项均保留。':'本报告未计算局部误差贡献。','local','查看误差位置']
+ ].map(([q,a,id,text])=>'<article><h3>'+esc(q)+'</h3><p>'+esc(a)+'</p><a href="#'+id+'">'+esc(text)+'</a></article>').join('');
  $('cards').innerHTML=H.map((p,i)=>'<button class="card '+(i===ch?'active':'')+'" data-ch="'+i+'"><div><h3>'+esc(p.name)+'　'+esc(M.electrodes[p.shunt[0]].ref)+'</h3><small>输入 '+fmt(s.actual_a[i],2)+' A　增益偏差 '+fmt(L.gain_error_pct[i],3)+'%</small></div><div><strong>'+fmt(s.indicated_a[i])+' A</strong><small>误差 '+fmt(s.readings[i].error_ma,3)+' mA</small></div></button>').join('');
  const sourceRefs=[...new Set(c.sources.map(([k])=>M.electrodes[k].ref||pin(M.electrodes[k])))].join(' / ');
  $('chain').innerHTML='<h2>'+esc(end.ref||pin(end))+' → '+esc(c.sense_plus.ref||'高阻端')+' → '+esc(c.name)+'</h2>'+
@@ -222,7 +255,7 @@ function refresh(){
  $('vias').querySelectorAll('tr.pick').forEach((tr,i)=>tr.onclick=()=>{const v=via[i];layer=v.from_layer;refresh();focus(v.center_mm,2.5);$('detail').innerHTML='<b>'+esc(v.net)+' · '+esc(v.kind)+'</b>'+one('孔中心 mm',coord(v.center_mm))+one('孔电流',fmt(v.current_a,6)+' A')+one('孔压降',fmt(v.drop_v*1e6)+' µV');$('canvasbox').scrollIntoView({block:'center'})});
  const a=s.checks;
  $('balance').textContent='当前工况输入 '+fmt(a.input_w*1000,6)+' mW，分流器 '+fmt(a.shunt_w*1000,6)+' mW，平面铜 '+fmt(Object.values(a.layer_w).reduce((n,v)=>n+v,0)*1000,6)+' mW，孔壁 '+fmt(a.barrel_w*1000,6)+' mW。';
- mark=null;buildHeat();draw()
+ mark=null;localError();buildHeat();draw()
 }
 $('cards').onclick=e=>{const btn=e.target.closest('[data-ch]');if(btn){ch=+btn.dataset.ch;refresh();fitChannel()}};
 $('channel').onchange=e=>{ch=+e.target.value;refresh();fitChannel()};
@@ -236,5 +269,10 @@ document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
 $('fit').onclick=()=>{mark=null;frame(V.bounds)};$('locate').onclick=fitChannel;
 $('zoom').onclick=()=>zoomBy(1.5);$('out').onclick=()=>zoomBy(1/1.5);
 function resize(){canvas.width=Math.round(canvas.clientWidth*devicePixelRatio);canvas.height=Math.round(canvas.clientHeight*devicePixelRatio);frame(box)}
-matrix();resize();refresh();new ResizeObserver(resize).observe(canvas);
+matrix();resize();refresh();
+const jump=new URLSearchParams(location.hash.slice(1));
+if(jump.has('channel')){const n=Number(jump.get('channel'));if(Number.isInteger(n)&&n>=0&&n<H.length)ch=n}
+if(jump.has('case')){const n=Number(jump.get('case'));if(Number.isInteger(n)&&n>=0&&n<solutions.length)ci=n}
+if(modes[jump.get('mode')]){mode=jump.get('mode');document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));if(mode!=='board')layer=B.stack[0]}
+refresh();if(jump.size)fitChannel();new ResizeObserver(resize).observe(canvas);
 </script></body></html>
