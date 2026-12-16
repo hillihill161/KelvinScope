@@ -26,6 +26,8 @@ $ks = ".\.venv\Scripts\kelvinscope.exe"
 
 [打开双通道场图和读数](outputs/stage02/response/dual/dc.html) · [验算与异常总览](outputs/stage02/response/index.html) · [JSON](outputs/stage02/response/dual/dc.json) · [使用示例](examples/dc/dual.json) · [模型、复现与完整验收](docs/双通道响应矩阵.md)
 
+![双通道直流响应矩阵报告](docs/assets/dual-response.png)
+
 **A 路为 0 A、B 路为 5 A 时，为什么 A 路读出 0.2 A？** 受控试片的两路电流共用 K1 至 K2 的铜段。B 路造成 1 mV 压降，A 路的负取样线连到远端，按配置的 5 mΩ 换算后多读 0.2 A。两路增益偏差均为 +4%，双向耦合均为 +40 mA/A。这是单层直流计算结果，未对实板或 FOC 设计作定量验证。
 
 在本工作区从 PowerShell 执行。工况按名称填写有符号电流，`channels` 的顺序决定矩阵行列。点击矩阵单元格切换至对应的 1 A 激励，或从工况菜单查看直接求解的电位和电流密度。
@@ -95,7 +97,7 @@ $ks = ".\.venv\Scripts\kelvinscope.exe"
 
 [五组工况总览](outputs/fem/index.html) · [四层分流场](outputs/fem/l4/dc.html) · [真实 555 地网](outputs/fem/555/dc.html) · [配置和验收说明](docs/多层求解.md)
 
-![四层试片分流报告](outputs/fem/evidence/l4.png)
+![四层试片分流报告](docs/assets/l4.png)
 
 便携版解压后双击 `RUN-FEM.cmd`。开发环境在本目录执行下列命令，打开 `outputs/replay-layered/dc.html`。单层非正交几何显式指定 `"engine": "fem"`，多层须提供完整 stackup 和孔壁参数。试片工况按假设材料计算。
 
@@ -107,7 +109,7 @@ $ks = ".\.venv\Scripts\kelvinscope.exe"
 
 [六组工况总览](outputs/dc/index.html) · [矩形铜条](outputs/dc/bar/dc.html) · [窗口分流](outputs/dc/window/dc.html) · [近端取样](outputs/dc/near/dc.html) · [远端取样](outputs/dc/far/dc.html) · [模型与验收记录](docs/直流求解.md)
 
-![窗口分流实测报告截图](outputs/dc/evidence/window.png)
+![窗口分流实测报告截图](docs/assets/window.png)
 
 在本机 PowerShell 运行，首次安装见下方说明。
 
@@ -125,7 +127,7 @@ $cards = "..\outputs\EDA-test\KelvinScope\ICE-KelvinScope-2752C"
 
 [555 整板报告](outputs/555/index.html) · [七图报告](outputs/controlled/index.html) · [测试与验收](docs/验收.md) · [格式分析](docs/格式.md) · [数据接口](docs/接口.md)
 
-![555 整板检查](outputs/evidence/board.png)
+![555 整板检查](docs/assets/board.png)
 
 本工作区已建好独立环境。用 PowerShell 在本目录运行，无需激活环境。以下 `.eprj3` 示例可离线解析和浏览，无需运行 EDA、登录账号或配置 API。输入文件须保留所在工程的相对目录结构。
 
