@@ -33,6 +33,19 @@ def main(argv=None):
     opt.add_argument("--config", type=Path, required=True, help="differential 工况与 optimization 设置")
     opt.add_argument("-o", "--output", type=Path, required=True, help="新的结果目录")
     opt.add_argument("--pour-proof", type=Path, help="同版可信覆铜复验 JSON")
+    cmp = sub.add_parser("compare", help="核验改板图元、同工况复算并对照推荐")
+    cmp.add_argument("path", type=Path, help="原始 .eprj3 工程")
+    cmp.add_argument("revised", type=Path, help="改后 .eprj3 工程")
+    cmp.add_argument("--config", type=Path, required=True, help="原优化输出的 config.json")
+    cmp.add_argument("--recommendation", type=Path, required=True, help="recommended.json")
+    cmp.add_argument("--pour-proof", type=Path, help="原板覆铜复验凭据")
+    cmp.add_argument("--revised-proof", type=Path, help="改板覆铜复验凭据")
+    cmp.add_argument("--probe-map", type=Path, help="新增或改接高阻测量端 JSON")
+    cmp.add_argument("--pcb", help="原板名称或 UUID，默认按推荐 UUID")
+    cmp.add_argument("--channel", help="只列指定通道，保留全部激励")
+    cmp.add_argument("--workers", type=int, choices=range(1, 5), default=1)
+    cmp.add_argument("--refine-mm", type=float, help="两版统一追加一档更细网格，保留原推荐档")
+    cmp.add_argument("-o", "--output", type=Path, required=True, help="新结果目录")
     for name in (
         "inspect",
         "parse",
@@ -50,6 +63,10 @@ def main(argv=None):
             p.add_argument("-o", "--output", required=True, type=Path)
     a = cli.parse_args(argv)
     try:
+        if a.cmd == "compare":
+            from .dc.comparison import command
+
+            return command(a)
         if a.cmd == "optimize":
             from .dc.optimization_report import command
 

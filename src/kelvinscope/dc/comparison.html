@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KelvinScope · 改板验证</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#eff6ff;background:#0b1523;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1510px;margin:auto;padding:24px 3vw 70px}header,.bar,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}h1,h2,p{margin:5px 0}h1{font-size:26px}h2{font-size:17px;margin-top:20px}small,.muted,.legend{color:#abc1d3}a{color:#67dfcf}select,button{font:inherit;background:#1b3046;border:1px solid #345069;border-radius:6px;color:inherit;padding:6px;max-width:100%;cursor:pointer}button:hover,button:focus,tr[data-i]:hover{background:#264d62}.bar{margin:14px 0}label{display:grid;font-size:13px;min-width:92px;max-width:100%}.cards,.views{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.card,.box{border-radius:10px;background:#122339;padding:14px;border:1px solid #233b53;min-width:0}.card b{display:block;font-size:clamp(18px,2vw,28px);font-weight:600}.good{color:#62e7c1}.warn{color:#ffc476}.views{grid-template-columns:repeat(2,minmax(0,1fr))}.views.single{grid-template-columns:1fr}.views div{position:relative;overflow:hidden;border:1px solid #284256;border-radius:8px}.views span{position:absolute;top:10px;left:12px;background:#0d1a29dc;padding:4px 10px;border-radius:4px;pointer-events:none}
+canvas{display:block;background:#07111c;width:100%;height:clamp(270px,38vh,520px);cursor:grab;touch-action:none}.legend{font-size:13px;margin:8px 0}.legend i{margin-right:3px}.scroll{overflow:auto;max-height:410px}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:13px}th,td{text-align:right;padding:7px 10px;border-bottom:1px solid #284057}td:first-child,th:first-child{text-align:left}th{position:sticky;top:0;background:#1b3147;color:#bcd4e8}tr[data-i]{cursor:pointer}.active{background:#165056}details{margin-top:15px}summary{cursor:pointer;color:#acdbea}#text{margin:10px 0}#note{overflow-wrap:anywhere}.split{display:grid;grid-template-columns:1fr 1fr;gap:12px}#scale{min-height:22px}#scale i{display:inline-block;width:130px;height:9px;background:linear-gradient(90deg,#264ac0,#33dfca,#ffbc42,#f45552)}
+@media(max-width:760px){main{padding:12px}.views,.split{grid-template-columns:minmax(0,1fr)}.split>section{min-width:0}.cards{grid-template-columns:1fr 1fr}.card{padding:9px}.bar{gap:6px}h1{font-size:21px}canvas{height:270px}.legend{gap:5px}label{flex:1;min-width:125px}}
+</style>
+<main>
+<header><div><small>KELVINSCOPE　/　05　·　直流差分采样</small><h1 id="name"></h1></div><div><a href="comparison.csv">逐工况 CSV</a>　<a href="comparison.json">计算数据</a>　<a href="geometry_diff.json">几何差异</a></div></header>
+<div class="bar"><label>通道<select id="chan"></select></label><label>端头接触假设<select id="contact"></select></label><label>电流工况<select id="cases"></select></label><span id="amps"></span></div>
+<div id="cards" class="cards"></div>
+<p id="text"></p><p id="decision" class="muted"></p>
+<div class="bar"><label>显示<select id="mode"><option value="0">并排</option><option value="1">原版</option><option value="2">改版</option><option value="3">差异叠图</option></select></label>
+<label>图层<select id="layer"></select></label><label>物理量<select id="field"><option value="0">铜箔几何</option><option value="1">电位 / mV</option><option value="2">电流密度 / A·mm⁻²</option><option value="3">误差贡献 / mA</option></select></label>
+<button id="focusBtn">取样局部</button><button id="full">整板</button><button id="in">＋</button><button id="out">−</button><span id="scale"></span></div>
+<div class="views" id="views"><div><canvas></canvas><span>原版</span></div><div><canvas></canvas><span>改版</span></div></div>
+<div class="legend"><b style="color:#93a9be">■ 共用铜</b><b style="color:#fa7869">━ 原线路</b><b style="color:#36e8c1">━ 新线路</b><b style="color:#cd7aea">■ 覆铜减少</b><b style="color:#4696ff">■ 覆铜新增</b><b style="color:#ff9385">○ 原位置</b><b style="color:#ffd267">◇ 推荐</b><b style="color:#61ffe0">＋ 实现</b>　滚轮缩放 · 拖动同步平移</div>
+<div class="scroll"><table id="positions"></table></div>
+<p class="muted" id="copper"></p>
+<div class="split"><section><h2>响应矩阵与增益</h2><div class="scroll"><table id="matrix"></table></div></section><section><h2>网格与守恒</h2><div class="scroll"><table id="checks"></table></div></section></div>
+<h2>同一接触假设 · 工况明细（mA）</h2><p class="muted">下表保留符号。改善量比较绝对值。点击行定位线路，网格波动取两版末两档变化绝对值之和。</p>
+<div class="scroll"><table id="errors"></table></div>
+<h2>接触敏感性 · 各组最大绝对误差（mA）</h2>
+<div class="scroll"><table id="contacts"></table></div>
+<h2>验证范围</h2><div class="box" id="note"></div>
+<details><summary>场图、误差分解及证据说明</summary>电位按各独立回路的参考端定义。显示场按三角形重心分入 0.2 mm 网格，电位和密度向量按面积平均，密度先进行矢量叠加。伴随贡献保留符号，按格求和，仅显示所在层的薄片项。稀疏区的格子可能跨越真实边界。探针读数由完整网格的有效焊盘面积积分得到。表中“旧场落点”和“新场落点”是两次网格对实现位置的点插值，用于解释差异，点不在原导电区时留空。预测列始终显示阶段 04 首选，未改的通道也保留该列作对照。<br><a href="diagnostics.json">诊断、输入摘要与复验</a></details>
+</main>
+<script type="application/json" id="payload">COMPARE_DATA</script>
+<script>
+"use strict";
+const [d,z]=JSON.parse(document.querySelector('#payload').textContent), $=id=>document.getElementById(id),opt=d.configs[0].optimization,
+fmt=(x,n=3)=>x==null?'—':(+x).toFixed(n),esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
+choose=(id,arr)=>arr.forEach((x,i)=>$(id).add(new Option(x,i))),v=id=>+$(id).value,
+pair=(i)=>d.paths[i][v('chan')], canv=[...document.querySelectorAll('canvas')],ctx=canv.map(c=>c.getContext('2d')),
+group=()=>d.groups[v('contact')],ng=()=>d.order[v('chan')],amps=()=>d.order.map(n=>d.configs[0].cases_a[v('cases')][n]),
+current=()=>d.rows.filter(r=>r.group===v('contact')+1&&r.channel===ng()),
+xy=p=>p.map(t=>fmt(t,5)).join(', '),tab=(id,head,rows,active=-1,cb)=>{$(id).innerHTML='<thead><tr>'+head.map(t=>'<th>'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr '+(cb?'data-i="'+i+'"':'')+' class="'+(i===active?'active':'')+'">'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody>';if(cb)$(id).querySelectorAll('tr[data-i]').forEach(el=>el.onclick=()=>cb(+el.dataset.i))};
+$('name').textContent=d.configs[0].pcb+'　改板前后复算';
+choose('chan',d.order);choose('cases',opt.case_labels);choose('contact',d.groups.map(g=>g.label));choose('layer',z.layers.map(l=>'L'+l.layer));
+if(d.channel){$('chan').value=d.order.indexOf(d.channel);$('chan').disabled=true}
+function refresh(){
+ let i=v('chan'),j=v('cases'),g=group(),a=current(),r=a[j],o=pair(0),p=pair(1),l=z.layers[v('layer')],info=g.channels[i];
+ $('amps').textContent=amps().map((x,k)=>d.order[k]+' '+fmt(x,2)+' A').join('　');
+ $('cards').innerHTML=[['原板绝对误差',r.E0_ma],['高阻探针预测',r.Ep_ma],['改板复算',r.Er_ma],['复算改善',r.actual_gain_pct]].map(([k,x],t)=>'<div class="card">'+k+'<b class="'+(t>1?(r.actual_gain_ma>=0?'good':'warn'):'')+'">'+fmt(x,t===3?2:3)+(x==null?'':t===3?' %':' mA')+'</b></div>').join('');
+ $('text').textContent=r.verdict+'　预测减少 '+fmt(r.predicted_gain_ma)+' mA，复算减少 '+fmt(r.actual_gain_ma)+' mA，复算绝对误差比预测高 '+fmt(r.gap_ma)+' mA。';
+ let outcomes=d.groups.map(t=>t.channels[i]).map(c=>c.maxima.E0_ma.ma-c.maxima.Er_ma.ma-c.max_noise_ma);
+ $('decision').textContent=(d.review.length?'需复核 · '+d.review.join('，'):outcomes.every(x=>x>1e-6)?'建议保留试验版本，各组最坏误差改善均超过末两档波动。':outcomes.some(x=>x< -1e-6)&&d.groups.some(t=>t.channels[i].maxima.Er_ma.ma>t.channels[i].maxima.E0_ma.ma+1e-6)?'存在最坏误差增大的假设，需复查。':'该通道未在全部假设下证实改善。')+'　以缩短共用载流段为目标，仅为数值复算。';
+ tab('positions',['极性 / 网络','原位置 mm','推荐 mm','实际 mm','落点差 μm','长度变化 mm','异网间距 mm','判据'],p.map((q,k)=>[(k?'− ':'+ ')+q.net,xy(o[k].xy_mm),xy(q.target_mm),xy(q.xy_mm),fmt(1000*q.distance_mm,4),fmt(q.length_mm-o[k].length_mm),fmt(q.min_other_net_mm),q.kind]));
+ $('copper').textContent='全板新增 '+(d.track_counts.added||0)+' 段，删除 '+(d.track_counts.deleted||0)+' 段，原 ID 修改 '+(d.track_counts.modified||0)+' 段。当前层实铜 +'+fmt(l.copper_added_mm2,6)+' / −'+fmt(l.copper_removed_mm2,6)+' mm²，覆铜 +'+fmt(l.pour_added_mm2,6)+' / −'+fmt(l.pour_removed_mm2,6)+' mm²，铜岛 '+l.before+' → '+l.after+'。';
+ tab('matrix',['读出 / 版本',...d.order.map(n=>n+' 激励'), '增益偏差 %','耦合 mA/A'],g.channels.flatMap(c=>c.matrix.map((m,k)=>[c.name+' '+['原板','预测','复算'][k],...m.map(x=>fmt(x,7)),fmt(c.gain_pct[k],5),c.coupling[k].map(x=>fmt(x,5)).join(' / ')])));
+ tab('checks',['版本 / 步长 mm','单元','变化 %','KCL / A·A⁻¹','功率相对差'],g.levels.flatMap((ls,k)=>ls.map(x=>[(k?'改 ':'原 ')+x.step_mm,x.cells,x.relative_change===null?'—':fmt(100*x.relative_change,4),x.max_kcl_per_a.toExponential(2),x.power_relative_error.toExponential(2)])));
+ tab('errors',['工况','实际 A','原始','预测','旧场落点','新场落点','复算','减少','改善 %','网格波动','判定'],a.map(x=>[x.label,...['actual_a','original_signed_ma','predicted_signed_ma','old_field_at_actual_ma','new_field_at_actual_ma','recalculated_signed_ma','actual_gain_ma','actual_gain_pct','mesh_ma'].map(k=>fmt(x[k])),x.verdict]),j,k=>{$('cases').value=k;focusArea();refresh();$('views').scrollIntoView({block:'center'})});
+ tab('contacts',['接触组','原始 / 工况','预测 / 工况','复算 / 工况','改善 %','收敛'],d.groups.map(t=>{let m=t.channels[i].maxima;return [t.label,...[m.E0_ma,m.Ep_ma,m.Er_ma].map(x=>fmt(x.ma)+' / #'+x.case),m.E0_ma.ma>1e-6?fmt(100*(1-m.Er_ma.ma/m.E0_ma.ma)):'—',t.stable?'通过':'复核']}),v('contact'),k=>{$('contact').value=k;refresh()});
+ $('note').textContent=d.inputs.map((q,k)=>(k?'改板':'原板')+' · '+(q.pour_proof?'同版重铺、DRC 与制造层复验完成':'无覆铜复验凭据，DRC '+(d.editor_drc?.[k]===true?'通过':'未提供'))+' · 物理解析无阻断 · '+z.counts[k].pads+' 个焊盘').join('　')+'。'+(d.audit_note||'')+' 此处未涉及实板测量。';
+ render()
+}
+let X=0,Y=0,span=1,drag=null,fields=[null,null],reading=-1;
+function frame(b){X=(b[0]+b[2])/2;Y=(b[1]+b[3])/2;span=Math.max(1,b[2]-b[0],b[3]-b[1])*1.25}
+function focusArea(){let pts=[...pair(0),...pair(1)].flatMap(p=>[p.xy_mm,p.target_mm,p.probe.center_mm,...p.path_mm]),x=pts.map(p=>p[0]),y=pts.map(p=>p[1]);frame([Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)])}
+function requestFields(){
+ let g=v('contact');if(reading===g)return;
+ reading=g;fields=[null,null];
+ [0,1].forEach(k=>{const s=document.createElement('script');s.dataset.g=g;s.dataset.k=k;s.src=(k?'after':'before')+'/field-'+g+'.js';s.onerror=()=>{$('scale').textContent='场图文件缺失'};document.body.append(s)})
+}
+window.showField=obj=>{let s=document.currentScript;if(+s.dataset.g===reading){fields[+s.dataset.k]=obj;render()}s.remove()};
+function heat(data,layer,t){
+ const u=amps(),n=u.length,ix=v('chan'),sum=(p,f)=>u.reduce((a,x,k)=>a+x*p[f(k)],0);
+ return (data?.layers[layer]||[]).map(p=>[p[0],p[1],t===1?1000*sum(p,k=>2+3*k):t===2?Math.hypot(sum(p,k=>3+3*k),sum(p,k=>4+3*k)):sum(p,k=>2+3*n+n*ix+k)])
+}
+const ramps=[[38,74,192],[51,223,202],[255,188,66],[244,85,82]];
+function shade(a){let b=Math.min(2.99999,Math.max(0,a*3)),j=Math.floor(b);return 'rgb('+ramps[j].map((x,i)=>Math.round(x+(b-j)*(ramps[j+1][i]-x))).join(',')+')'}
+function render(){
+ let mode=v('mode'),t=v('field'),l=z.layers[v('layer')],layer=l.layer,grid=[],min=0,max=0;
+ $('views').className='views'+(mode?' single':'');$('scale').textContent='';
+ if(t){requestFields();grid=fields.map(x=>heat(x,layer,t));for(let a of grid)for(let q of a){min=Math.min(min,q[2]);max=Math.max(max,q[2])}
+ if(t===3){max=Math.max(-min,max);min=-max}
+ $('scale').innerHTML=fields.some(x=>!x)?'载入场图…':!grid[0].length&&!grid[1].length?'本层无求解域':fmt(min,4)+' <i></i> '+fmt(max,4)}
+ canv.forEach((c,k)=>{
+ let box=c.parentElement;box.hidden=mode===1&&k===1||mode===2&&k===0||mode===3&&k===1;if(box.hidden)return;
+ box.lastChild.textContent=mode===3?'差异叠图':k?'改版':'原版';
+ let w=c.width=c.clientWidth*devicePixelRatio,h=c.height=c.clientHeight*devicePixelRatio,s=Math.min(w,h)/span,r=ctx[k],unit=devicePixelRatio/s;
+ r.setTransform(s,0,0,-s,w/2-X*s,h/2+Y*s);r.lineJoin=r.lineCap='round';
+ function poly(g,color,stroke=false){
+ if(!g)return;if(g.type==='GeometryCollection'){g.geometries.forEach(q=>poly(q,color,stroke));return}
+ let paths=g.type==='Polygon'? [g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
+ for(let rings of paths){r.beginPath();for(let ring of rings){ring.forEach(([x,y],i)=>i?r.lineTo(x,y):r.moveTo(x,y));r.closePath()}if(stroke){r.strokeStyle=color;r.lineWidth=unit;r.stroke()}else{r.fillStyle=color;r.fill('evenodd')}}
+ }
+ poly(z.outline,'#71859e',true);poly(l.common,t?'#263748':'#556e82');
+ if(mode===3){poly(l.removed,'#ff897f');poly(l.added,'#37c3ac');poly(l.pour_added,'#4696ff');poly(l.pour_removed,'#cd7aea')}
+ else poly(k?l.added:l.removed,'#556e82');
+ if(t&&fields[k]){let p=fields[k].pitch;for(let [x,y,z] of grid[k]){r.fillStyle=shade((z-min)/(max-min||1));r.fillRect(x*p,y*p,p+.25*unit,p+.25*unit)}}
+ function line(q,color,width){if(!q.length)return;r.beginPath();q.forEach(([x,y],i)=>i?r.lineTo(x,y):r.moveTo(x,y));r.strokeStyle=color;r.lineWidth=width;r.stroke()}
+ for(let side of mode===3?[0,1]:[k]){
+ let color=side?'#36e8c1':'#fa7869';
+ if(!t)for(let edit of z.changes){let p=side?edit.after:edit.before;if(p?.layer===layer&&p.centerline)poly(p.geometry,color)}
+ for(let p of pair(side))if(p.layer===layer)line(p.path_mm,color,t?unit:Math.max(1.7*unit,p.tracks[0]?.width_mm||.1))
+ }
+ for(let side of mode===3?[0,1]:[k])for(let p of pair(side)){
+ if(p.layer!==layer)continue;
+ let [x,y]=p.xy_mm,b=6*unit;
+ if(side){line([[x-b,y],[x+b,y]],'#61ffe0',2.5*unit);line([[x,y-b],[x,y+b]],'#61ffe0',2.5*unit)}
+ else{r.beginPath();r.arc(x,y,b/1.5,0,2*Math.PI);r.strokeStyle='#ff9385';r.lineWidth=2*unit;r.stroke()}
+ ;[x,y]=p.target_mm;b*=1.6;line([[x-b,y],[x,y+b],[x+b,y],[x,y-b],[x-b,y]],'#ffd267',1.8*unit)
+ }
+ })
+}
+canv.forEach(c=>{c.onwheel=e=>{e.preventDefault();span=Math.max(.03,Math.min(3000,span*Math.exp(.001*e.deltaY)));render()};c.onpointerdown=e=>{drag=[X,Y,e.clientX,e.clientY];c.setPointerCapture(e.pointerId)};c.onpointerup=c.onpointercancel=()=>drag=null;c.onpointermove=e=>{if(!drag)return;let f=span/Math.min(c.clientWidth,c.clientHeight);X=drag[0]-(e.clientX-drag[2])*f;Y=drag[1]+(e.clientY-drag[3])*f;render()}});
+document.querySelectorAll('select').forEach(s=>s.onchange=()=>{if(s.id==='chan')focusArea();if(s.id==='mode'&&v('mode')===3)$('field').value=0;if(s.id==='field'&&v('mode')===3)$('mode').value=0;refresh()});
+$('full').onclick=()=>{frame(z.bounds);render()};$('focusBtn').onclick=()=>{focusArea();render()};$('in').onclick=()=>{span/=1.5;render()};$('out').onclick=()=>{span*=1.5;render()};window.onresize=render;
+focusArea();refresh();
+</script></html>
