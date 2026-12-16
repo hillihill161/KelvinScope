@@ -1,6 +1,26 @@
 # KelvinScope · PCB 铜箔检查与二维直流求解
 
-**0.4.0 源码版** 支持两种嘉立创 EDA 专业版工程。文件夹工程 `.eprj3` 直接离线解析，单文件工程 `.eprj2` 通过本机嘉立创 CLI 读取临时副本。两种输入共用封装展开、铜面重建、连通检查及直流求解入口。#嘉立创EDA AI生态热身赛
+**0.4.1 源码版** 支持两种嘉立创 EDA 专业版工程。文件夹工程 `.eprj3` 直接离线解析，单文件工程 `.eprj2` 通过本机嘉立创 CLI 读取临时副本。两种输入共用封装展开、铜面重建、连通检查及直流求解入口。#嘉立创EDA AI生态热身赛
+
+## 0.4.1 多层差分采样
+
+**更新版驱动板核对**　[原理图、固件与 26 对重复尖峰](outputs/stage03/schematic-fw/index.html) · [串口原始曲线](outputs/stage03/motor-telemetry/index.html) · [证据与复验命令](outputs/stage03/schematic-fw/核对报告.md)。随附源码按 A、C 两路重建 B 相。台架分支停机首帧可能带出旧电流，已在电脑端复现。采集时固件、实物改值及对应 PCB 未确认，未将 R02 的铜箔偏差用于实测板校准。
+
+**本地追加复算**　[30–40 A 相电流有效值总览](outputs/stage03/current-rms-30-40/index.html) · [三相瞬时场图](outputs/stage03/current-rms-30-40/main/dc.html) · [参考叠层与复算条件](outputs/stage03/current-rms-30-40/说明.md)。按用户确认的 1.6 mm 四层 7628 参考方案计算。实际下单后按生产参数替换。下方链接保留早期小电流基线。
+
+[模型与复现](docs/差分采样.md) · [可分享的试片配置](examples/dc/differential.json) · [本地 R02 报告](outputs/stage03/r02-dc/dc.html) · [编辑工况](outputs/stage03/config.json) · [接触区对照](outputs/stage03/r02-contact/dc.html) · [本轮复验](outputs/stage03/本轮复验.md)
+
+阶段 03 将分流器两侧都纳入铜箔有限元计算。每路有自己的入口、出口和差分输入，求解器按实际铜岛与镀孔划分回路。R02 两路在指定相线边界内没有共同导电段。两版 MUADC 输入极性相反。改变分流器端头的假设接触尺寸会明显改变读数，报告中的偏差只适用于所列假设。
+
+在本工作区可直接复算。打开输出目录的 `dc.html`，点选通道卡片定位采样区，切换铜层、电位与电流密度。只在本机使用私人板图、网表、凭据、配置与导出文件。新集成测试依赖这些未跟踪资料，见[复验条件](docs/差分采样.md#复验条件)。
+
+```powershell
+Set-Location D:\ICE\KelvinScope
+$env:PYTHONUTF8 = "1"
+$ks = ".\.venv\Scripts\kelvinscope.exe"
+& $ks solve ..\FOC_1123_R02\FOC_1123_R02.eprj3 --pour-proof outputs/ice015/work-proof.json --config outputs/stage03/config.json -o outputs/replay-r02
+& $ks solve ..\outputs\EDA-test\KelvinScope\ICE-KelvinScope-2752C --config examples/dc/differential.json -o outputs/replay-coupon
+```
 
 ## 0.4.0 双通道直流响应矩阵
 
@@ -143,7 +163,7 @@ python -m venv .venv
 .\.venv\Scripts\kelvinscope.exe --version
 ```
 
-只解析文件夹工程时，可在新环境执行 `python -m pip install .`。既有 [0.3.0 wheel](outputs/fem/evidence/kelvinscope-0.3.0-py3-none-any.whl) 和便携版均不含 0.3.1 至 0.4.0 的修改。运行依赖为 Shapely、NumPy、SciPy。首次安装通常需要下载依赖。测试额外使用 pytest、Gerbonara，浏览器回归使用 Playwright 与已安装的 Edge。环境版本见[0.3.0 清单](outputs/fem/evidence/versions.txt)。
+只解析文件夹工程时，可在新环境执行 `python -m pip install .`。既有 [0.3.0 wheel](outputs/fem/evidence/kelvinscope-0.3.0-py3-none-any.whl) 和便携版均不含 0.3.1 至 0.4.1 的修改。运行依赖为 Shapely、NumPy、SciPy。首次安装通常需要下载依赖。测试额外使用 pytest、Gerbonara，浏览器回归使用 Playwright 与已安装的 Edge。环境版本见[0.3.0 清单](outputs/fem/evidence/versions.txt)。
 
 ## 复验
 

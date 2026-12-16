@@ -41,7 +41,8 @@ def export_dc(result: dict, folder: str | Path):
     if any("sampling" in x for x in result.get("levels", [])):
         fields += ["indicated_a", "error_a", "absolute_error_a"]
     fem = result["schema"] == "kelvinscope.fem.1"
-    response = result["schema"] == "kelvinscope.response.1"
+    differential = result["schema"] == "kelvinscope.differential.1"
+    response = result["schema"] == "kelvinscope.response.1" or differential
     if response:
         fields = [
             "step_mm",
@@ -75,6 +76,10 @@ def export_dc(result: dict, folder: str | Path):
         writer.writerow(values)
     data = serialize(result)
     filename = "response.html" if response else "fem.html" if fem else "dc.html"
+    if differential and result["status"] != "rejected":
+        filename = "differential.html"
+    elif differential:
+        filename = "response.html"
     template = Path(__file__).with_name(filename).read_text("utf8")
     for name, headers in (
         (
@@ -175,11 +180,18 @@ def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
             "settings": settings,
             "entry": path.name,
         }
+        if response and settings.get("engine") == "differential":
+            result["schema"] = "kelvinscope.differential.1"
         print(str(exc), file=sys.stderr)
     result["config_sha256"] = digest
     export_dc(result, output)
     if "order" in result:
-        print(f"{result['board']['name']}  {settings['net']}  层 {settings['layer']}")
+        if settings.get("engine") == "differential":
+            print(result["board"]["name"], "差分采样 · 层", result["board"]["stack"])
+        else:
+            print(
+                f"{result['board']['name']}  {settings['net']}  层 {settings['layer']}"
+            )
         print("响应矩阵（行读数，列激励）", *result["order"])
         last = result["levels"][-1]
         for name, row in zip(result["order"], last["matrix"]):

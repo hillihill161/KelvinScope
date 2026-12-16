@@ -42,18 +42,16 @@ def select(xy, shape):
     return candidates[sh.dwithin(sh.points(xy[candidates]), shape, EPS)]
 
 
-def mesh_model(m, cfg, h):
+def mesh_contacts(m, cfg, h, electrodes):
     patches = []
     ties = []
     n = 0
-    ends = [None, None]
+    ends = [None] * len(electrodes)
     rims = {}
     probes = {}
     for island in m.islands:
         uid = island["id"]
-        contacts = [
-            c for c in (m.source, m.sink, *m.probes.values()) if c.island == uid
-        ]
+        contacts = [c for c in (*electrodes, *m.probes.values()) if c.island == uid]
         drill_rims = [
             obj["rim"]
             for obj in m.barrels
@@ -64,7 +62,7 @@ def mesh_model(m, cfg, h):
         )
         ix = np.arange(n, n + len(xy))
         n += len(xy)
-        for i, c in enumerate((m.source, m.sink)):
+        for i, c in enumerate(electrodes):
             if c.island != uid:
                 continue
             hits = ix[select(xy, c.geometry)]
@@ -99,13 +97,13 @@ def mesh_model(m, cfg, h):
     leader = np.hstack([np.full(len(t), t[0]) for t in ties])
     groups = coo_matrix((np.ones(len(link)), (leader, link)), shape=(n, n))
     size, mapping = connected_components(groups, directed=False)
-    source, sink = mapping[ends]
-    if source == sink:
+    terminals = mapping[ends]
+    if len(set(terminals)) != len(ends):
         raise DCError("SHORT", "两端被同一理想接触短接")
     for p in patches:
         p.nodes = mapping[p.nodes]
         ids = p.nodes[p.tri]
-        p.ideal = np.all(ids == source, axis=1) | np.all(ids == sink, axis=1)
+        p.ideal = np.all(ids == ids[:, :1], axis=1) & np.isin(ids[:, 0], terminals)
     weights = {key: (mapping[nodes], area) for key, (nodes, area) in probes.items()}
     barrels = []
     for obj in m.barrels:
@@ -126,17 +124,15 @@ def mesh_model(m, cfg, h):
                     "b": int(mapping[rims[obj["id"], b]]),
                 }
             )
-    return patches, barrels, weights, int(source), int(sink), size
+    return patches, barrels, weights, list(map(int, terminals)), int(size)
 
 
-def solve_level(m, cfg, h):
-    patches, barrels, probes, source, sink, n = mesh_model(m, cfg, h)
-    feed = source
-    resistors = [(s["a"], s["b"], s["r_ohm"]) for s in barrels]
-    if m.series:
-        feed = n
-        n += 1
-        resistors.append((feed, source, m.series["ohm"]))
+def mesh_model(m, cfg, h):
+    patches, links, weights, ends, size = mesh_contacts(m, cfg, h, (m.source, m.sink))
+    return patches, links, weights, *ends, size
+
+
+def conductance(patches, resistors, n):
     ii = []
     jj = []
     vv = []
@@ -165,6 +161,18 @@ def solve_level(m, cfg, h):
         (np.r_[g, g, -g, -g], (np.r_[i, j, i, j], np.r_[i, j, j, i])), shape=(n, n)
     ).tocsr()
     mat.eliminate_zeros()
+    return mat, i, j, g
+
+
+def solve_level(m, cfg, h):
+    patches, barrels, probes, source, sink, n = mesh_model(m, cfg, h)
+    feed = source
+    resistors = [(s["a"], s["b"], s["r_ohm"]) for s in barrels]
+    if m.series:
+        feed = n
+        n += 1
+        resistors.append((feed, source, m.series["ohm"]))
+    mat, i, j, g = conductance(patches, resistors, n)
     if connected_components(mat, directed=False, return_labels=False) != 1:
         raise DCError("MESH_OPEN", "耦合后的三角网存在悬空节点")
     keep = np.arange(n) != sink

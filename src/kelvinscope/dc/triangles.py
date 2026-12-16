@@ -36,9 +36,16 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
     # 转回双精度，避免 GEOS 的固定精度模型把细分点再次吸附到相邻线段。
     copper = sh.set_precision(copper, 0)
     features = [copper.boundary]
+    fine_contacts = []
     for c in contacts:
         g = sh.set_precision(c.geometry, 0)
-        features.append(g if c.edge else g.boundary)
+        if "contact_mm" in c.spec:
+            fine_contacts.append(g)
+            if h <= EPS or g.length / h * 5 > limit:
+                raise DCError("MESH_LIMIT", "接触区细分超限")
+            features.append(sh.segmentize(g.boundary, h / 5))
+        else:
+            features.append(g if c.edge else g.boundary)
     lines = sh.union_all(features)
     x, y, u, v = copper.bounds
     if (
@@ -76,6 +83,21 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
     if len(pts):
         pts = pts[cKDTree(xy).query(pts)[0] > 0.18 * h]
         pts = separated(pts, max(0.09 * h, EPS))
+    # 分流接触区边缘两侧梯度不连续。外侧布置五圈等距的细网格，
+    # 保留原始铜界、孔周与焊盘约束，不跨越绝缘区域。
+    for g in fine_contacts:
+        spacing = h / 5
+        for k in range(1, 6):
+            ring = g.buffer(k * spacing, join_style="mitre").exterior
+            samples = sh.get_coordinates(sh.segmentize(ring, spacing))[:-1]
+            samples = separated(
+                samples[sh.contains_xy(copper, *samples.T)], 0.25 * spacing
+            )
+            if len(samples):
+                samples = samples[cKDTree(pts).query(samples)[0] > 0.4 * spacing]
+                pts = np.vstack([pts, samples])
+                if len(pts) + len(xy) > limit:
+                    raise DCError("MESH_LIMIT", "接触区加密后节点超限")
     lattice = cKDTree(pts)
     new_points = []
     total = len(pts) + len(xy)

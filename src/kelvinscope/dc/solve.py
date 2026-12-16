@@ -137,6 +137,10 @@ def compute_level(model, cfg, step, sheet_s, reference, previous):
 
 
 def solve_board(board: dict, settings: dict) -> dict:
+    if isinstance(settings, dict) and settings.get("engine") == "differential":
+        from .differential import solve_differential
+
+        return solve_differential(board, settings)
     if isinstance(settings, dict) and ("channels" in settings or "cases_a" in settings):
         from .response import solve_response
 
@@ -249,7 +253,16 @@ def solve_board(board: dict, settings: dict) -> dict:
 
 
 def solve_project(path: str | Path, settings: dict, *, pour_proof=None) -> dict:
-    if isinstance(settings, dict) and ("channels" in settings or "cases_a" in settings):
+    differential = (
+        isinstance(settings, dict) and settings.get("engine") == "differential"
+    )
+    if differential:
+        from .sampling import settings as validate
+
+        validate(settings)
+    elif isinstance(settings, dict) and (
+        "channels" in settings or "cases_a" in settings
+    ):
         from .response import response_options
 
         response_options(settings)
@@ -276,6 +289,13 @@ def solve_project(path: str | Path, settings: dict, *, pour_proof=None) -> dict:
     if "conversion" in project:
         provenance["conversion"] = project["conversion"]
     try:
+        if differential and "input_sha256" in settings:
+            from ..proof import digest
+
+            if settings["input_sha256"] != digest(project["files"]):
+                raise DCError(
+                    "INPUT_CHANGED", "端口核对记录与当前工程摘要不一致，请重新识别"
+                )
         result = solve_board(data["pcbs"][0], settings)
     except DCError as e:
         e.detail["input"] = provenance

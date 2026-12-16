@@ -46,7 +46,7 @@ def fem_options(cfg):
     return cfg
 
 
-def layers_for(board, cfg):
+def layers_for(board, cfg, *, unused=frozenset()):
     if "stackup" not in cfg:
         return {
             cfg["layer"]: {
@@ -78,16 +78,16 @@ def layers_for(board, cfg):
         raise DCError("STACK", f"层序与工程不一致，需 {board['stack']}")
     if board["stack"][0] != 1 or board["stack"][-1] != 2:
         raise DCError("STACK", "物理顺序未明确从顶到底")
-    phys = [
-        (i["physical"] or {}).get("zIndex")
-        for i in board["layers"]
-        if i["id"] in layers
-    ]
+    physical = {i["id"]: (i["physical"] or {}).get("zIndex") for i in board["layers"]}
+    phys = [physical.get(k) for k in layers]
     present = [v for v in phys if v is not None]
     if (
         any(type(v) != int for v in present)
         or len(present) != len(set(present))
-        or (present and len(present) != len(layers))
+        or (
+            present and any(z is None and k not in unused for k, z in zip(layers, phys))
+        )
+        or present != sorted(present)
     ):
         raise DCError("STACK", "工程铜层物理顺序缺项或冲突")
     if "via_plating_um" in cfg:
