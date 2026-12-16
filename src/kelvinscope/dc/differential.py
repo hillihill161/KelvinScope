@@ -215,7 +215,7 @@ def assemble(m, cfg, mesh, scale):
     }, attribute
 
 
-def responses(m, cfg, mesh, step, final=False, variation=None):
+def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
     scale = {"shunt": 1.0, "copper": 1.0, "plating": 1.0, "span": 1.0, "rho": 1.0}
     if variation is not None:
         keys(variation, (), scale)
@@ -233,7 +233,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None):
         unit, fields, voltage = solve(x, final)
         units.append(unit)
         columns.append(fields)
-        if final:
+        if final or capture is not None:
             potentials.append(voltage)
     matrix = np.array([u["indicated_a"] for u in units]).T
     gains = matrix.diagonal() - 1
@@ -278,6 +278,8 @@ def responses(m, cfg, mesh, step, final=False, variation=None):
         **info,
     )
     field = []
+    if capture is not None:
+        capture(patches, np.column_stack(potentials))
     if final:
         row["attribution"], contributions = attribute(potentials, matrix)
         for idx, p in enumerate(patches):
@@ -324,7 +326,7 @@ def convergence(old, row):
     )
 
 
-def solve_differential(board, cfg):
+def solve_differential(board, cfg, *, capture=None):
     from .sampling_view import overview
 
     m = build(board, cfg)
@@ -333,7 +335,11 @@ def solve_differential(board, cfg):
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
                 mesh = mesh_contacts(m, cfg, h, m.electrodes)
-                row, field = responses(m, cfg, mesh, h, final=h == cfg["steps_mm"][-1])
+                row, field = responses(
+                    m, cfg, mesh, h,
+                    final=capture is None and h == cfg["steps_mm"][-1],
+                    capture=capture if h in cfg["steps_mm"][-2:] else None,
+                )
                 if levels:
                     convergence(levels[-1], row)
                 levels.append(row)

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KelvinScope · 取样点优化</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#183335;background:#f1f4f3;font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}header{background:#123235;color:#fff}
+main,header>div{max-width:1540px;margin:auto;padding:18px 3%}header>div,.line,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header strong{letter-spacing:.2px;font-size:19px}header i{color:#ffce80;font-size:19px}header small{color:#b5cecd;margin-left:auto}
+h1,h2,p{margin:0}h1{font-size:25px}h2{font-size:16px}button,select{border:1px solid #cfdad9;border-radius:6px;background:white;color:inherit;padding:7px 10px;cursor:pointer;font:inherit;max-width:100%}
+button:hover,select:hover,tr.pick:hover{background:#edf6f3}button.active{background:#056459;color:white;border-color:#056459}
+.links{margin-left:auto;display:flex;gap:9px}a{color:#136c62}section,.card{border:1px solid #dde6e4;background:#fff;border-radius:12px;overflow:hidden;min-width:0}section{padding:16px;margin-top:14px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:15px 0}.card{padding:12px 16px}.card b{display:block;font-size:24px;letter-spacing:-.5px}.card small,small,.hint{font-size:12px;color:#527170}.accent{color:#056459;background:#e0f3ea;border-color:#c6e6d8}.accent small{color:#16695e}
+.workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(375px,1fr);gap:14px}article{min-width:0}.workspace section{margin-top:0}.tools{gap:6px;margin:10px 0}.tools button,.tools select{padding:5px 9px;font-size:13px}
+.figure{position:relative;background:#102b31;overflow:hidden;border-radius:8px}canvas{width:100%;height:436px;display:block;cursor:crosshair;touch-action:none}#tip{position:absolute;pointer-events:none;padding:9px 12px;background:#fff;border-radius:6px;box-shadow:0 1px 8px #001a;font-size:12px;white-space:pre-line;max-width:250px}
+.legend{display:flex;align-items:center;gap:12px;background:#102b31;color:#d2e2e3;flex-wrap:wrap;padding:0 12px 10px;font-size:12px}.ramp{display:inline-block;width:78px;height:7px;background:linear-gradient(90deg,#51e0b1,#ffd370,#ff765c);border-radius:2px}
+.scroll{overflow:auto;margin:10px 0}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-size:13px}td,th{padding:8px;border-bottom:1px solid #e5ecea}th{font-weight:500;background:#f5f8f7;color:#4d6766}td:first-child,th:first-child{text-align:left}
+tr.pick{cursor:pointer}tr.chosen{background:#dcf2ea;color:#005e52;font-weight:600}#ranking td{padding:6px 8px}#ranking button{padding:2px 10px}#coords{margin-top:12px;border-top:1px solid #dee7e6;padding-top:12px}
+.pos{display:grid;grid-template-columns:32px auto;gap:8px;margin:12px 0}.sign{width:29px;height:29px;display:grid;place-items:center;border-radius:50%;background:#e1f0ed;color:#116c61;font-weight:700}.pos strong{display:block;font-size:15px}.note{font-size:13px;background:#fbf5e7;color:#78511a;padding:10px 12px;border-radius:6px;overflow-wrap:anywhere}
+.muted{color:#537471}.subtitle{margin:3px 0 10px}.sidenote{margin-left:auto}.mono{font-family:Consolas,monospace;overflow-wrap:anywhere}details{margin-top:10px}summary{cursor:pointer;font-weight:600}#cases{max-height:420px}th{position:sticky;top:0}
+@media(max-width:1010px){.workspace{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}canvas{height:400px}.sidenote{margin-left:0}}
+@media(max-width:600px){main{padding:12px}.card,section{padding:10px}.card b{font-size:19px}.stats{gap:7px}.links{margin:0}canvas{height:342px}header small{display:none}h1{font-size:21px}.tools{gap:4px}td,th{padding:6px}#ranking{font-size:12px}#ranking td{padding:4px}#case{width:100%}}
+</style>
+<header><div><i>◈</i><strong>KelvinScope</strong>　取样点优化 <small id="meta"></small></div></header>
+<main id="app">
+<div class="line"><h1 id="title"></h1><div class="links"><a href="recommended.json">推荐配置</a><a href="comparison.csv">工况对比</a><a href="diagnostics.json">诊断</a></div></div>
+<div class="subtitle muted" id="chain"></div>
+<div class="line"><div id="channels" class="line"></div><select id="group" aria-label="接触假设"></select><select id="case" aria-label="工况"></select></div>
+<div class="stats" id="stats"></div>
+<div class="workspace">
+<section>
+<div class="line"><h2>取样位置</h2><small id="where" class="sidenote"></small></div>
+<div class="tools"><button id="local">分流器</button><button id="focus">引出放大</button><button id="route">采样链路</button><button id="whole">整板</button>
+<select id="layer" aria-label="铜层"></select><button id="zin">＋</button><button id="zout">−</button><label><input type="checkbox" id="heat" checked>候选热图</label><label><input type="checkbox" id="mask" checked>禁区</label></div>
+<div class="figure"><canvas id="map"></canvas><div id="tip" hidden></div>
+<div class="legend"><span style="color:#ffce7b">○ 原位置</span><span style="color:#fff">◆ 选中点</span><span style="color:#70efce">━ 可选区</span><span style="color:#fb9999">▨ 排除区</span><span class="ramp"></span><span id="range"></span></div></div>
+<p class="hint" id="hint"></p>
+</section>
+<section><div class="line"><h2 id="action"></h2><small class="sidenote" id="num"></small></div>
+<div class="scroll" id="ranking"></div><p class="hint">排序综合所有接触假设与工况，数值可能高于上方当前接触组。点击行放大引出点。</p>
+<div id="coords"></div><div id="why" class="note"></div></section>
+</div>
+<section><div class="line"><h2>工况读数</h2><span id="gain" class="sidenote"></span></div><p id="explain" class="muted"></p><div class="scroll" id="cases"></div></section>
+<section><h2>接触范围、位置偏移与网格复核</h2><div class="scroll" id="sensitivity"></div><p id="certainty"></p><div class="scroll" id="grid"></div><div id="method"></div></section>
+<section><h2>搜索条件与复算边界</h2><div id="facts"></div><p id="scope" class="note"></p><details><summary>模型参数与来源</summary><div id="params"></div></details></section>
+</main>
+<script type="application/json" id="data">DATA_BLOCK</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id),esc=v=>String(v).replace(/[&<>"']/g,x=>'&#'+x.charCodeAt(0)+';'),fmt=(v,n=3)=>v==null?'—':Number(v).toFixed(n),xy=a=>a.map(v=>fmt(v,4)).join(', '),set=(id,s)=>$(id).innerHTML=s;
+const tab=(heads,rows,choose=-1,kind='')=>'<table><thead><tr>'+heads.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr class="'+(kind?'pick ':'')+(choose===i?'chosen':'')+'" data-i="'+i+'">'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+if(D.status==='rejected'){
+set('app','<section><h1>拒绝优化 · '+esc(D.error.code)+'</h1><p>'+esc(D.error.message)+'</p>'+ (D.error.diagnostics||[]).map(x=>'<p>'+esc(x.code+' · '+x.message)+'</p>').join('')+'<p>请核实工程与端口后重新计算。本次没有推荐坐标。</p></section>')
+}else{
+const O=D.settings.optimization,names=D.order,canvas=$('map'),ctx=canvas.getContext('2d'),V=D.view,
+opts=(id,values)=>set(id,values.map((v,i)=>'<option value="'+i+'">'+esc(v)+'</option>').join('')),
+pin=p=>esc((p.ref?p.ref+'.':'')+p.num),sides=['plus','minus'],symbol=['+','−'],layers=[0,...D.board.stack];
+let ci=0,gi=0,ki=0,rank=0,C,Q,M,B,K,W,H,z=1,cx=0,cy=0,mode='local',hits=[],drag=null;
+$('meta').textContent='v'+D.version+'　/　'+D.board.name+'　/　预测 · 只读';
+opts('group',D.groups.map(g=>g.label));
+opts('case',D.settings.cases_a.map((k,i)=>O.case_labels[i]+'　'+names.map(n=>n+' '+Number(k[n].toFixed(3))+' A').join(' · ')));
+opts('layer',layers.map(i=>i?'铜层 '+i:'全部铜层'));
+set('channels',names.map(n=>'<button>'+esc(n)+'</button>').join(''));
+const tag=(a,b,c,ok=false)=>'<div class="card '+(ok?'accent':'')+'"><small>'+a+'</small><b>'+b+'</b><small>'+c+'</small></div>';
+const signNum=v=>(v>0?'+':'')+fmt(v);
+function selectLayer(){const ls=new Set(C.sides.map((s,i)=>Q?.[sides[i]].layer??s.terminal.layer));$('layer').value=ls.size===1?layers.indexOf([...ls][0]):0}
+function update(){
+ C=D.channels[ci]; Q=C.top[rank];B=C.baseline[gi];M=Q?Q.metrics[gi]:B;K=D.settings.cases_a[ki];
+ const b=B.cases[ki],r=M.cases[ki],chan=C.ports,pp=C.sides.map(s=>s.terminal),target=Q?(C.recommended?'方案 '+(rank+1):'仅供比较'):'保留原位置';
+ $('title').textContent=C.channel+' · '+(pp[0].ref||'差分试片')+' 取样对比';
+ const out=chan.adc?' → '+pin(chan.adc):'';
+ set('chain',pp.map(pin).join(' / ')+'　→　'+C.sides.map(s=>pin(s.original.probe)).join(' / ')+'　→　'+esc(C.channel)+out+'　·　'+fmt(chan.ohm*1000,3)+' mΩ　·　'+esc(D.groups[gi].label));
+ Array.from($('channels').children).forEach((el,i)=>{el.classList.toggle('active',ci===i);el.onclick=()=>{ci=i;rank=0;const test=D.settings.cases_a.findIndex(a=>a[names[i]]>0&&names.every((n,k)=>i===k||a[n]===0));if(test>=0){ki=test;$('case').value=ki}update();selectLayer();fit('local')}});
+ set('stats',tag('原读数 · A',fmt(b.indicated_a,6),'实际 '+fmt(b.actual_a,3)+' A')+tag(target+' · 预测 A',fmt(r.indicated_a,6),'有符号误差 '+signNum(r.error_ma)+' mA')+tag('最坏绝对误差 · mA',fmt(M.worst_ma,2),'原 '+fmt(B.worst_ma,2)+' · '+esc(O.case_labels[M.worst_case-1]))+tag('最坏误差改善 · mA',fmt(M.improvement_ma??0,2),M.improvement_pct==null?'基准为零或无方案':fmt(M.improvement_pct,2)+'% · 当前接触假设',Q?.reliable));
+ $('action').textContent=C.action+(C.recommended?' · Top '+C.top.length:'');
+ $('num').textContent=C.pairs+' 对 · '+C.reliable_pairs+' 对通过';
+ set('ranking',Q?tab(['点对','最坏 mA','改善 %','移动 mm','偏移后 mA'],C.top.map((q,i)=>['<button>#'+(i+1)+'</button>',fmt(q.robust_ma,2),fmt(q.improvement_pct,2),fmt(q.total_move_mm,2),fmt(q.offset_ma,2)]),rank,'pair'):'无可比较的点对');
+ $('ranking').querySelectorAll('tr.pick').forEach(el=>el.onclick=()=>{rank=+el.dataset.i;update();selectLayer();fit('focus')});
+ set('coords','<h2>'+target+' · 板坐标 mm</h2>'+C.sides.map((s,i)=>{
+ let p=Q?.[sides[i]],a=s.original,t=s.terminal;
+ return '<div class="pos"><span class="sign">'+symbol[i]+'</span><div><strong>'+pin(t)+' · '+esc(t.net)+'　L'+(p?.layer??a.layer)+'</strong><span class="mono">'+xy(p?.xy_mm??a.xy_mm)+'</span>　'+esc(p?.kind??a.kind)+'<br><small>原 L'+a.layer+' ('+xy(a.xy_mm)+') · 移动 '+fmt(p?.move_mm??0)+' mm</small>'+(p?.escape_mm?'<br><small>试引至 ('+xy(p.escape_mm)+') · 仅示意</small>':'')+'</div></div>'
+ }).join(''));
+ $('why').textContent=C.reason+(C.rank_uncertain?' 相邻方案差异在网格波动以内，名次暂时无法可靠区分。':'');
+ const terms=t=>'增益偏差 '+fmt(t.gain_error_pct,4)+'%'+t.coupling_ma_per_a.map((x,i)=>x==null?'':'　'+names[i]+' → '+C.channel+' '+fmt(x,4)+' mA/A').join('');
+ $('gain').textContent=terms(B)+'　→　'+terms(M);
+ $('explain').textContent='当前工况两侧附加误差（mA）　IN+ '+signNum(b.extra_plus_ma)+' → '+signNum(r.extra_plus_ma)+'　　 IN− '+signNum(b.extra_minus_ma)+' → '+signNum(r.extra_minus_ma)+'。零输入仅列绝对量。';
+ set('cases',tab(['工况','实际 A','理想 mV','预测 mV','原读数 A','预测 A','原偏差 mA','预测偏差 mA','预测相对 %'],M.cases.map((v,i)=>[esc(O.case_labels[i]),fmt(v.actual_a),fmt(v.ideal_raw_v*1000,5),fmt(v.measured_v*1000,5),fmt(B.cases[i].indicated_a,6),fmt(v.indicated_a,6),fmt(B.cases[i].error_ma),fmt(v.error_ma),fmt(v.relative_error_pct,4)]),ki,'case'));
+ $('cases').querySelectorAll('tr.pick').forEach(el=>el.onclick=()=>{$('case').value=el.dataset.i;$('case').onchange()});
+ set('sensitivity',Q?tab(['接触假设 · 最坏 mA','原始','只移正端','只移负端','双端','沿边或坐标偏移后','该假设最低','改善 %'],Q.metrics.map((v,i)=>[esc(D.groups[i].label),fmt(C.baseline[i].worst_ma),fmt(v.move_plus_only_ma),fmt(v.move_minus_only_ma),fmt(v.worst_ma),fmt(v.offset_worst_ma),fmt(C.contact_best[i].metrics[i].worst_ma),fmt(v.improvement_pct,2)]),gi):'空候选区，仅保留原位置。');
+ $('certainty').textContent=Q?'±'+O.offset_mm+' mm 位置偏移。全组网格波动上界估计 '+fmt(Q.mesh_ma)+' mA，偏移后最小改善余量 '+fmt(Q.margin_ma)+' mA。'+(Q.reliable?'通过当前数值检查，实物参数待核实。':'仅列候选，不建议移动。'):'无推荐。';
+ set('grid',tab(['接触组','步长 mm','节点','单元','总量变化 %','最大 KCL 残差','功率相对差','组合差 A'],D.groups.flatMap(g=>g.levels.map(v=>[esc(g.label),v.step_mm,v.nodes,v.cells,fmt(v.relative_change==null?null:100*v.relative_change),v.max_kcl_per_a.toExponential(2),v.power_relative_error.toExponential(2),v.max_difference_a.toExponential(2)]))));
+ set('method',C.sides.map((s,i)=>'<p>IN'+symbol[i]+'　'+esc(s.original.kind)+' · '+s.consistency.map(a=>esc(a.name)+'相对面积均值最大差 '+fmt(a.max_point_vs_area_ma?.[gi],5)+' mA').join('　')+'</p>').join(''));
+ $('scope').textContent=D.scope;
+ set('facts','<p>'+esc(D.board.uuid)+' · X 向右 / Y 向上 · 半径 '+O.radius_mm+' mm · 粗间距 '+O.step_mm+' mm · 加密 '+O.refine+' 倍 · 线宽 / 间距 '+O.width_mm+' / '+O.clearance_mm+' mm · 退让 '+O.margin_mm+' mm</p>'+C.sides.map((s,i)=>'<p>IN'+symbol[i]+'　粗选 '+s.coarse+' → '+s.total+'　'+Object.entries(s.counts).map(([k,v])=>esc(k)+' '+v).join(' · ')+'</p>').join('')+'<p>整板目标（全部通道、接触与工况） '+fmt(D.summary.original.worst_ma)+' → '+fmt(D.summary.predicted.worst_ma)+' mA · 计算 '+fmt(D.seconds,2)+' s · 搜索 '+fmt(D.search_seconds,2)+' s</p><p class="mono">SHA-256　'+esc(D.input?.input_sha256)+'</p>');
+ set('params',Object.values(D.settings.origins||{}).map(x=>'<p>'+esc(x)+'</p>').join('')+'<p>铜厚 μm　'+D.settings.stackup.map(x=>'L'+x.layer+' '+x.thickness_um).join(' / ')+'</p><p>标称阻值定义在两侧等电位接触区之间。所有电位只在所在连通分量内比较。</p>');
+ $('hint').textContent='拖动平移 · 滚轮缩放 · 悬停读点。热图固定对侧选中位置，按当前工况绝对偏差着色。红色含等电位接触、禁布与间距排除。白色虚线仅示意局部引出，未做 DRC。';
+ draw()
+}
+const screen=a=>[W/2+(a[0]-cx)*z,H/2-(a[1]-cy)*z],world=(x,y)=>[cx+(x-W/2)/z,cy-(y-H/2)/z];
+const shapes=new WeakMap();
+function path(g){
+ if(shapes.has(g))return shapes.get(g);
+ const p=new Path2D(),line=a=>a.forEach(([x,y],i)=>i?p.lineTo(x,y):p.moveTo(x,y)),poly=a=>a.forEach(line);
+ if(g.type==='MultiPolygon')g.coordinates.forEach(poly);
+ if(['Polygon','MultiLineString'].includes(g.type))poly(g.coordinates);
+ if(g.type==='LineString')line(g.coordinates);
+ if(g.type==='GeometryCollection')g.geometries.forEach(q=>p.addPath(path(q)));
+ shapes.set(g,p);return p
+}
+function paint(g,fill,edge,width=1){
+ if(!g)return;const p=path(g);if(fill){ctx.fillStyle=fill;ctx.fill(p,'evenodd')}if(edge){ctx.lineWidth=width/z;ctx.strokeStyle=edge;ctx.stroke(p)}
+}
+function text(a,t,color,dx,dy){
+ let [x,y]=screen(a);ctx.font='bold 12px system-ui';let w=ctx.measureText(t).width;
+ x=Math.max(5,Math.min(x+dx,W-w-6));y=Math.max(16,Math.min(y+dy,H-7));
+ ctx.fillStyle='#0b2329e8';ctx.fillRect(x-3,y-14,w+6,19);ctx.fillStyle=color;ctx.fillText(t,x,y)
+}
+function fit(which){
+ mode=which;
+ let a=C.sides.flatMap((s,i)=>[s.terminal.center_mm,s.original.xy_mm,Q?.[sides[i]].xy_mm].filter(Boolean));
+ if(which==='focus'&&Q)a=C.sides.flatMap((s,i)=>s.fixed?[]:[s.original.xy_mm,Q[sides[i]].xy_mm,Q[sides[i]].escape_mm].filter(Boolean));
+ if(!a.length)a=C.sides.map(s=>s.original.xy_mm);
+ if(which==='route')a.push(...C.sides.map(s=>s.original.probe.center_mm));
+ if(which==='whole')a=[V.bounds.slice(0,2),V.bounds.slice(2)];
+ const xs=a.map(v=>v[0]),ys=a.map(v=>v[1]),x=Math.min(...xs),y=Math.min(...ys),u=Math.max(...xs),v=Math.max(...ys);
+ cx=(u+x)/2;cy=(v+y)/2;
+ const pad=which==='whole'?3:which==='route'?5:which==='focus'?1.7:5.6;
+ z=Math.min(W/(u-x+pad),H/(v-y+pad));draw()
+}
+function draw(){
+ W=canvas.clientWidth;H=canvas.clientHeight;const dpr=devicePixelRatio||1;
+ canvas.width=W*dpr;canvas.height=H*dpr;
+ const layer=layers[+$('layer').value],visible=l=>!layer||l===layer;
+ const current=names.map(n=>K[n]),Vof=q=>q?.unit_v?.[gi]?.reduce((a,v,j)=>a+v*current[j],0);
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.save();ctx.translate(W/2,H/2);ctx.scale(z,-z);ctx.translate(-cx,-cy);
+ const grid=10**Math.round(Math.log10(48/z)),lo=world(0,H),hi=world(W,0);
+ ctx.beginPath();for(let x=Math.floor(lo[0]/grid)*grid;x<hi[0];x+=grid){ctx.moveTo(x,lo[1]);ctx.lineTo(x,hi[1])}
+ for(let y=Math.floor(lo[1]/grid)*grid;y<hi[1];y+=grid){ctx.moveTo(lo[0],y);ctx.lineTo(hi[0],y)}
+ ctx.lineWidth=.6/z;ctx.strokeStyle='#294349';ctx.stroke();paint(V.outline,null,'#b0c6bf',1.3);
+ const own=V.islands.filter(p=>visible(p.layer)).sort((a,b)=>(a.layer===1)-(b.layer===1));
+ for(const p of own){
+ const k=C.sides.findIndex(s=>s.terminal.net===p.net),alpha=!layer&&p.layer!==1;
+ paint(p.geometry,k<0?(alpha?'#45626839':'#59737758'):k?'#426783ac':'#307c77ac',k<0?'#68848a3d':'#9dc9c89a',.75)
+ }
+ for(const s of C.sides){
+ if(visible(s.terminal.layer))paint(s.pad,'#92c9bf40','#aee1d7',1.3);
+ for(const d of s.domains)if(visible(d.layer)){
+ if($('mask').checked)Object.values(d.blocked).forEach(q=>paint(q,'#f26a5d47','#f39f9270',.9));
+ paint(d.area,'#48e89d45','#74efc4',1);d.edges.forEach(g=>paint(g,null,'#74efc4',2.5))
+ }
+ const a=s.original;if(a.route.line_mm&&visible(a.layer))paint({type:'LineString',coordinates:a.route.line_mm},null,'#ffc672',2)
+ }
+ for(const e of D.groups[gi].electrodes)if(visible(e.layer))paint(e.geometry,'#6a343a8f','#ffac98',1);
+ for(const p of V.lands)if(visible(p.layer)&&C.sides.some(s=>s.original.probe.id===p.id))paint(p.geometry,'#f1c878ae','#ffe1ad',2);
+ if(Q)for(const k of sides){const p=Q[k];if(visible(p.layer)&&p.escape_mm){
+ ctx.setLineDash([5/z,3/z]);paint({type:'LineString',coordinates:[p.xy_mm,p.escape_mm]},null,'white',2.5);ctx.setLineDash([])}}
+ ctx.restore();hits=[];
+ if(Q&&$('heat').checked)C.sides.forEach((s,i)=>{
+ if(s.fixed)return;
+ const other=Vof(Q[sides[1-i]]);
+ for(const p of s.points)if(visible(p.layer)&&p.best_pair_ma!=null){
+ const v=Vof(p),read=(i?other-v:v-other)*C.ports.direction*C.ports.polarity/C.ports.ohm,err=(read-K[C.channel])*1000;
+ hits.push({p,v,read,err,i,at:screen(p.xy_mm)})
+ }
+ });
+ let min=Infinity,max=0;
+ for(let h of hits){min=Math.min(min,Math.abs(h.err));max=Math.max(max,Math.abs(h.err))}
+ $('range').textContent=hits.length?fmt(min,1)+' – '+fmt(max,1)+' mA':'无可见候选';
+ for(const h of hits){
+ let a=(Math.abs(h.err)-min)/(max-min||1);
+ const mix=(a,b,f)=>a.map((x,i)=>Math.round(x+(b[i]-x)*f)).join(',');
+ const mid=[255,211,112];
+ ctx.fillStyle='rgb('+(a<.5?mix([81,224,177],mid,2*a):mix(mid,[255,118,92],2*a-1))+')';
+ ctx.beginPath();ctx.arc(...h.at,Math.min(5,Math.max(O.mode==='pad_edge'?3:2,z*O.step_mm/O.refine*.46)),0,Math.PI*2);ctx.fill();ctx.lineWidth=.6;ctx.strokeStyle='#152e38';ctx.stroke()
+ }
+ for(const s of C.sides){
+ const a=s.original;
+ if(visible(a.layer)&&['whole','route'].includes(mode))text(a.probe.center_mm,(a.probe.ref?a.probe.ref+'.':'')+a.probe.num,'#ffd07d',6,-7);
+ if(visible(s.terminal.layer)&&mode==='local'&&!s.fixed)text(s.terminal.center_mm,(s.terminal.ref?s.terminal.ref+'.':'')+s.terminal.num+' '+s.terminal.net,'white',-32,3)
+ }
+ if(['whole','route'].includes(mode)){
+ const refs=new Set(C.sides.flatMap(s=>[s.original.probe.ref,s.terminal.ref]));
+ for(const p of V.components)if(refs.has(p.ref)&&visible(p.layer))text(p.center_mm,p.ref,'#fff',5,22)
+ }
+ C.sides.forEach((s,i)=>{
+ const a=s.original,p=Q?.[sides[i]];
+ if(visible(a.layer)){ctx.strokeStyle='#ffce7b';ctx.lineWidth=2.3;ctx.beginPath();ctx.arc(...screen(a.xy_mm),7,0,Math.PI*2);ctx.stroke();text(a.xy_mm,'原'+symbol[i],'#ffce7b',i?9:-32,-11)}
+ if(p&&visible(p.layer)&&!s.fixed){
+ let [x,y]=screen(p.xy_mm);ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);ctx.fillStyle='#fff';ctx.fillRect(-5,-5,10,10);ctx.strokeStyle='#15373b';ctx.lineWidth=2;ctx.strokeRect(-5,-5,10,10);ctx.restore();text(p.xy_mm,(Q.reliable?'选':'比')+symbol[i],'white',i?10:-31,20)
+ }
+ });
+ $('where').textContent='网格 '+grid+' mm · '+(layer?'L'+layer:'全部层')+' · 板坐标 Y ↑'
+}
+function zoom(f,x=W/2,y=H/2){
+ const [a,b]=world(x,y);z=Math.max(.1,Math.min(20000,z*f));cx=a-(x-W/2)/z;cy=b+(y-H/2)/z;draw()
+}
+$('zin').onclick=()=>zoom(1.4);$('zout').onclick=()=>zoom(1/1.4);
+for(const key of ['local','whole','route','focus'])$(key).onclick=()=>fit(key);
+for(const key of ['layer','mask','heat'])$(key).onchange=draw;
+$('group').onchange=()=>{gi=+$('group').value;update()};
+$('case').onchange=()=>{ki=+$('case').value;update();$('cases').scrollTop=Math.max(0,$('cases').querySelector('.chosen').offsetTop-$('cases').querySelector('table').offsetTop-46)};
+canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.18:1/1.18,e.offsetX,e.offsetY)};
+canvas.onpointerdown=e=>{drag=[e.offsetX,e.offsetY,cx,cy];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointerup=canvas.onpointercancel=()=>drag=null;canvas.onpointerleave=()=>$('tip').hidden=true;
+canvas.onpointermove=e=>{
+ let x=e.offsetX,y=e.offsetY,t=$('tip');t.hidden=true;
+ if(drag){cx=drag[2]-(x-drag[0])/z;cy=drag[3]+(y-drag[1])/z;draw();return}
+ const pos=world(x,y);$('where').textContent=xy(pos)+' mm';
+ let d=11,h;for(const q of hits){let f=Math.hypot(x-q.at[0],y-q.at[1]);if(f<d){d=f;h=q}}
+ let msg='';
+ if(h)msg='IN'+symbol[h.i]+' · '+h.p.net+' · L'+h.p.layer+'\n'+xy(h.p.xy_mm)+' mm\n电位 '+fmt(1000*h.v,6)+' mV\n预测 '+fmt(h.read,6)+' A · '+signNum(h.err)+' mA';
+ else if($('mask').checked){
+ const bans=new Set();for(const s of C.sides)for(const a of s.domains)if(!+$('layer').value||layers[+$('layer').value]===a.layer)for(const [k,g] of Object.entries(a.blocked))if(ctx.isPointInPath(path(g),...pos.map(x=>x*devicePixelRatio),'evenodd'))bans.add(s.terminal.net+' · '+k);
+ msg=Array.from(bans).join('\n')
+ }
+ if(msg){t.textContent=msg;t.hidden=false;t.style.left=Math.max(4,Math.min(x+12,W-t.offsetWidth-6))+'px';t.style.top=Math.max(4,Math.min(y+12,H-t.offsetHeight-6))+'px'}
+};
+update();selectLayer();fit('local');new ResizeObserver(()=>fit(mode)).observe(canvas);
+}
+</script></html>

@@ -1,0 +1,151 @@
+{
+  "engine": "differential",
+  "pcb": "K03-dual",
+  "rho_ohm_m": 1.75e-08,
+  "stackup": [
+    {
+      "layer": 1,
+      "z_mm": 0,
+      "thickness_um": 35
+    },
+    {
+      "layer": 2,
+      "z_mm": 1.5,
+      "thickness_um": 35
+    }
+  ],
+  "steps_mm": [
+    0.508,
+    0.254,
+    0.127
+  ],
+  "channels": [
+    {
+      "name": "A",
+      "direction": 1,
+      "polarity": 1,
+      "ohm": 0.005,
+      "sources": [
+        {
+          "net": "IA",
+          "pad": "PA",
+          "layer": 1,
+          "weight": 1
+        }
+      ],
+      "sink": {
+        "pad": "K2",
+        "net": "RET",
+        "layer": 1
+      },
+      "shunt_in": {
+        "net": "IA",
+        "pad": "PA",
+        "layer": 1
+      },
+      "shunt_out": {
+        "pad": "K1",
+        "net": "RET",
+        "layer": 1
+      },
+      "sense_plus": {
+        "net": "IA",
+        "pad": "PA",
+        "layer": 1
+      },
+      "sense_minus": {
+        "pad": "KA",
+        "net": "RET",
+        "layer": 1
+      }
+    },
+    {
+      "name": "B",
+      "direction": 1,
+      "polarity": 1,
+      "ohm": 0.005,
+      "sources": [
+        {
+          "net": "IB",
+          "pad": "PB",
+          "layer": 1,
+          "weight": 1
+        }
+      ],
+      "sink": {
+        "pad": "K2",
+        "net": "RET",
+        "layer": 1
+      },
+      "shunt_in": {
+        "net": "IB",
+        "pad": "PB",
+        "layer": 1
+      },
+      "shunt_out": {
+        "pad": "K1",
+        "net": "RET",
+        "layer": 1
+      },
+      "sense_plus": {
+        "net": "IB",
+        "pad": "PB",
+        "layer": 1
+      },
+      "sense_minus": {
+        "pad": "K2",
+        "net": "RET",
+        "layer": 1
+      }
+    }
+  ],
+  "cases_a": [
+    {
+      "A": 0,
+      "B": 0
+    },
+    {
+      "A": 0,
+      "B": 5
+    },
+    {
+      "A": 10,
+      "B": 0
+    },
+    {
+      "A": 10,
+      "B": 5
+    },
+    {
+      "A": -10,
+      "B": -5
+    },
+    {
+      "A": 3.25,
+      "B": -7.5
+    },
+    {
+      "A": 5,
+      "B": -5
+    }
+  ],
+  "origins": {
+    "assumed": "试片正端为原独立焊盘，保持面积均值。负端在实际回流铜上搜索。"
+  },
+  "optimization": {
+    "radius_mm": 9,
+    "step_mm": 0.5,
+    "layers": [
+      1
+    ],
+    "refine": 4,
+    "fixed": {
+      "A": [
+        "plus"
+      ],
+      "B": [
+        "plus"
+      ]
+    }
+  }
+}

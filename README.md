@@ -1,6 +1,20 @@
 # KelvinScope · PCB 铜箔检查与二维直流求解
 
-**0.4.1 源码版** 支持两种嘉立创 EDA 专业版工程。文件夹工程 `.eprj3` 直接离线解析，单文件工程 `.eprj2` 通过本机嘉立创 CLI 读取临时副本。两种输入共用封装展开、铜面重建、连通检查及直流求解入口。#嘉立创EDA AI生态热身赛
+**0.5.0 源码版** 支持两种嘉立创 EDA 专业版工程。文件夹工程 `.eprj3` 直接离线解析，单文件工程 `.eprj2` 通过本机嘉立创 CLI 读取临时副本。两种输入共用封装展开、铜面重建、连通检查及直流求解入口。#嘉立创EDA AI生态热身赛
+
+## 0.5.0 Kelvin 取样点优化
+
+[算法、配置与验收](docs/取样点优化.md) · [双路示例](examples/dc/optimize.json) · [本机阶段 04 总览](outputs/stage04/index.html) · [本机 R02 交互报告](outputs/stage04/results/r02/index.html)
+
+`optimize` 在离线 `.eprj3` 工程的实际导电区搜索高阻探针位置，比较全部指定工况及接触假设下的最坏绝对电流误差。网格、接触或位置偏移检查不能支持改善时保留原位。原始放大器输入仍按面积平均，预测基于固定载流几何。完整布线、DRC、改板复算和实测待另行验证。
+
+```powershell
+Set-Location D:\ICE\KelvinScope
+$env:PYTHONUTF8 = "1"
+.\.venv\Scripts\kelvinscope.exe optimize ..\outputs\EDA-test\KelvinScope\ICE-KelvinScope-2752C --config examples/dc/optimize.json -o outputs/stage04/replay-dual
+```
+
+指定新目录。双击其中的 `index.html`，点选方案放大引出点，切换通道、工况与接触假设。机器可读结果见 `optimization.json` 和 `recommended.json`。板图、来源、参数和取样位置均可能包含私人设计信息。原有 `solve` 工况及输出继续可用。
 
 ## 0.4.1 多层差分采样
 
