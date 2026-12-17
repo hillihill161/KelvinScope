@@ -1,0 +1,163 @@
+"""从白名单源码与哈希锁定依赖构建隔离 Windows 演示包。"""
+
+import argparse
+import hashlib
+import json
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / ".work/foc-kit"
+PREFIX = "KelvinScope-demo-win64-cp314/"
+RUNTIME = {
+    "python-3.14.7-embed-amd64.zip": "d297e5ff019966817ad8502465176139f2d3d840fa4ed84b13bed399a6ab1f15",
+}
+WHEELS = {
+    "numpy-2.5.5-cp314-cp314-win_amd64.whl": "20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710",
+    "scipy-1.18.1-cp314-cp314-win_amd64.whl": "78a0d7c918e74a232394117160e7e3db503377572a45bcef8826e4ab8a35feba",
+    "shapely-2.2.0-cp314-cp314-win_amd64.whl": "48dd1d961391f314ab7fa8812c86ca2a727bee2bdca1478730eacaea007da18e",
+}
+ALLOW = (
+    "numpy",
+    "numpy.libs",
+    "scipy",
+    "scipy.libs",
+    "shapely",
+    "shapely.libs",
+    "numpy-2.5.5.dist-info",
+    "scipy-1.18.1.dist-info",
+    "shapely-2.2.0.dist-info",
+    "kelvinscope",
+    "kelvinscope-0.6.0.dist-info",
+)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def add_file(archive, manifest, name, data):
+    name = name.replace("\\", "/")
+    if ":" in name or any(part in ("", ".", "..") for part in name.split("/")):
+        raise ValueError(f"不安全归档路径 {name}")
+    if name in manifest or name == "manifest.sha256.json":
+        raise ValueError(f"重复归档路径 {name}")
+    archive.writestr(
+        PREFIX + name, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6
+    )
+    manifest[name] = digest(data)
+
+
+def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
+    cache = Path(cache).resolve()
+    wheelhouse = Path(wheelhouse).resolve() if wheelhouse else cache / "wheels"
+    for name, expected in RUNTIME.items():
+        if digest((cache / name).read_bytes()) != expected:
+            raise ValueError(f"CPython embedded runtime hash mismatch: {name}")
+    for name, expected in WHEELS.items():
+        if digest((wheelhouse / name).read_bytes()) != expected:
+            raise ValueError(f"runtime wheel hash mismatch: {name}")
+    target = Path(target).resolve()
+    if project_wheel is None:
+        raise ValueError("需要显式提供本轮构建的项目 wheel")
+    project_wheel = Path(project_wheel).resolve()
+    if project_wheel.name != "kelvinscope-0.6.0-py3-none-any.whl":
+        raise ValueError("项目 wheel 身份不符")
+    if target.exists():
+        raise FileExistsError(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    manifest = {}
+    with zipfile.ZipFile(
+        target, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+    ) as out:
+        with zipfile.ZipFile(cache / next(iter(RUNTIME))) as runtime:
+            for info in runtime.infolist():
+                if info.is_dir() or info.filename == "python314._pth":
+                    continue
+                add_file(out, manifest, "runtime/" + info.filename, runtime.read(info))
+        for wheel_name in WHEELS:
+            with zipfile.ZipFile(wheelhouse / wheel_name) as wheel:
+                for info in wheel.infolist():
+                    if info.is_dir():
+                        continue
+                    top = info.filename.split("/", 1)[0]
+                    if top in ALLOW:
+                        add_file(
+                            out,
+                            manifest,
+                            "runtime/vendor/" + info.filename,
+                            wheel.read(info),
+                        )
+        add_file(
+            out,
+            manifest,
+            "runtime/python314._pth",
+            b"python314.zip\r\n.\r\nvendor\r\n..\\app\r\n",
+        )
+        for relative in (
+            "launcher.py",
+            "requirements-runtime.lock",
+            "THIRD-PARTY-NOTICES.md",
+        ):
+            data = (ROOT / "portable" / relative).read_bytes()
+            add_file(out, manifest, "app/" + relative, data)
+        add_file(
+            out,
+            manifest,
+            "app/tools_public_demo.py",
+            (ROOT / "tools/public_demo.py").read_bytes(),
+        )
+        with zipfile.ZipFile(project_wheel) as wheel:
+            for info in wheel.infolist():
+                if not info.is_dir():
+                    if info.filename.split("/", 1)[0] not in (
+                        "kelvinscope",
+                        "kelvinscope-0.6.0.dist-info",
+                    ):
+                        raise ValueError(f"项目 wheel 包含非白名单文件 {info.filename}")
+                    add_file(out, manifest, "app/" + info.filename, wheel.read(info))
+        examples = ROOT / "examples"
+        for path in sorted(examples.rglob("*")):
+            if (
+                path.is_file()
+                and "__pycache__" not in path.parts
+                and path.suffix not in (".pyc", ".pyo")
+            ):
+                rel = path.relative_to(examples).as_posix()
+                if rel.endswith(".eprj3"):
+                    obj = json.loads(path.read_bytes())
+                    for key in ("owner_uuid", "creator_uuid", "modifier_uuid"):
+                        obj.pop(key, None)
+                    data = (
+                        json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
+                    ).encode("utf8")
+                else:
+                    data = path.read_bytes()
+                add_file(out, manifest, "examples/" + rel, data)
+        for filename, text in {
+            "RUN-DEMO.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --demo --open\r\nif errorlevel 1 pause\r\n',
+            "RUN-CLI.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" %*\r\n',
+            "SELF-TEST.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --self-test\r\n',
+            "README.txt": "解压到可写目录后，双击 RUN-DEMO.cmd。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。项目公开许可尚待确认，本地包不应外发。\r\n",
+        }.items():
+            add_file(out, manifest, filename, text.encode("utf8"))
+        out.writestr(
+            PREFIX + "manifest.sha256.json",
+            (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode("utf8"),
+        )
+    with zipfile.ZipFile(target) as result:
+        bad = result.testzip()
+        if bad:
+            target.unlink(missing_ok=True)
+            raise ValueError(f"ZIP CRC failure {bad}")
+    return target, digest(target.read_bytes()), len(manifest)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("target", type=Path)
+    parser.add_argument("--cache", type=Path, default=CACHE)
+    parser.add_argument("--wheelhouse", type=Path)
+    parser.add_argument("--project-wheel", type=Path, required=True)
+    args = parser.parse_args()
+    print(*build(args.target, args.cache, args.wheelhouse, args.project_wheel))

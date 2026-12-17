@@ -4,18 +4,17 @@ import json
 import shutil
 from copy import deepcopy
 from hashlib import sha256
-from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import head, record, line, fill, pad
+from conftest import fill, head, line, pad, record
 from test_differential import config
 
-from kelvinscope.cli import main
 from kelvinscope.api import analyze
+from kelvinscope.cli import main
 from kelvinscope.dc.comparison import metrics, parameters, prepare, read, sample
 from kelvinscope.dc.model import DCError
-from kelvinscope.dc.revision import geometry_diff,identity
+from kelvinscope.dc.revision import identity
 
 
 def board(factory,x=70,extra=None):
@@ -101,6 +100,80 @@ def test_worse_on_disk(job,factory,tmp_path):
     rc,out=invoke(tmp_path,src,entry)
     assert rc==0
     assert read(out/"comparison.json")["rows"][1]["verdict"]=="恶化"
+
+
+@pytest.mark.parametrize("mutation",["coordinate","reading","gain","zero_percent","case_order","error","polarity","net","layer","island"])
+def test_compare_rejects_tampered_recommendation(job,tmp_path,mutation):
+    src,entry,_,rec=job()
+    metric=rec["channels"][0]["predicted"]["metrics"][0]
+    if mutation=="coordinate":
+        rec["channels"][0]["predicted"]["minus"]["xy_mm"][0]+=2
+    elif mutation=="reading":
+        metric["cases"][0]["indicated_a"]+=7
+    elif mutation=="gain":
+        metric["gain_error_pct"]=0
+    elif mutation=="zero_percent":
+        metric["cases"][1]["relative_error_pct"]=0
+    elif mutation=="case_order":
+        metric["cases"][0],metric["cases"][1]=metric["cases"][1],metric["cases"][0]
+    elif mutation=="error":
+        metric["cases"][1]["error_ma"]+=7
+    elif mutation=="polarity":
+        chosen=rec["channels"][0]["predicted"]
+        chosen["plus"],chosen["minus"]=chosen["minus"],chosen["plus"]
+    else:
+        point=rec["channels"][0]["predicted"]["minus"]
+        point[mutation]="foreign" if mutation=="net" else -1
+    (tmp_path/"rec"/"recommended.json").write_text(json.dumps(rec),"utf8")
+    rc,out=invoke(tmp_path,src,entry)
+    assert rc==2
+    diagnostic=read(out/"diagnostics.json")
+    assert diagnostic["code"]=="PREDICTION"
+    assert diagnostic["channel"]=="X" and diagnostic["group"]==1
+
+
+@pytest.mark.parametrize("mutation", ["remove_prediction", "extra", "worst", "baseline", "anchor", "retained"])
+def test_rejects_invalid_summary_or_baseline(job, tmp_path, mutation):
+    src, entry, _, rec = job()
+    channel = rec["channels"][0]
+    predicted = channel["predicted"]["metrics"][0]
+    if mutation == "remove_prediction":
+        channel["predicted"] = None
+    elif mutation == "extra":
+        predicted["cases"][1]["extra_plus_ma"] += 7
+    elif mutation == "worst":
+        predicted["worst_ma"] += 7
+    elif mutation == "anchor":
+        channel["original"][1]["xy_mm"][0] += 1
+    else:
+        if mutation == "retained":
+            channel.update(action="保留原位置", predicted=None)
+        channel["baseline"][0]["cases"][1]["indicated_a"] += 7
+    (tmp_path/"rec"/"recommended.json").write_text(json.dumps(rec), "utf8")
+    rc, out = invoke(tmp_path, src, entry)
+    assert rc == 2
+    assert read(out/"diagnostics.json")["code"] == "PREDICTION"
+    assert not (out/"comparison.json").exists()
+
+
+def test_compare_rejects_linked_foreign_endpoint(job,tmp_path):
+    src,entry,_,rec=job()
+    chosen=rec["channels"][0]["predicted"]
+    # Move IN- onto the actual IN+ copper and forge every redundant field
+    # consistently. Sampling alone accepts this electrically wrong endpoint.
+    chosen["minus"]=deepcopy(chosen["plus"])
+    chosen["minus"]["kind"]="铜面"
+    metric=chosen["metrics"][0]
+    metric.update(response=[0.0],gain_error_pct=-100.0,coupling_ma_per_a=[None])
+    for item in metric["cases"]:
+        item["minus_v"]=item["plus_v"]
+        item.update(measured_v=0.0,indicated_a=0.0,error_ma=-1000*item["actual_a"],
+                    absolute_error_ma=1000*abs(item["actual_a"]),
+                    relative_error_pct=-100.0 if item["actual_a"] else None)
+    (tmp_path/"rec"/"recommended.json").write_text(json.dumps(rec),"utf8")
+    rc,out=invoke(tmp_path,src,entry)
+    assert rc==2
+    assert read(out/"diagnostics.json")["code"]=="PREDICTION"
 
 
 @pytest.mark.parametrize("error",["broken","short","identity","params","port","proof","parallel","input"])

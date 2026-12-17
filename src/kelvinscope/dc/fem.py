@@ -42,7 +42,7 @@ def select(xy, shape):
     return candidates[sh.dwithin(sh.points(xy[candidates]), shape, EPS)]
 
 
-def mesh_contacts(m, cfg, h, electrodes):
+def mesh_contacts(m, cfg, h, electrodes, *, refined=None):
     patches = []
     ties = []
     n = 0
@@ -57,9 +57,15 @@ def mesh_contacts(m, cfg, h, electrodes):
             for obj in m.barrels
             if any(sid == uid for layer, sid in obj["contacts"])
         ]
-        xy, t, area, grad = triangulate(
-            island["geometry"], contacts, h, MAX_NODES - n, drill_rims
-        )
+        if refined is None:
+            xy, t, area, grad = triangulate(
+                island["geometry"], contacts, h, MAX_NODES - n, drill_rims
+            )
+        else:
+            xy, t, area, grad = refined[uid]
+            if n + len(xy) > MAX_NODES:
+                raise DCError("MESH_LIMIT", "局部加密超出节点预算", refinement="adaptive",
+                              requested_nodes=n + len(xy), available_nodes=MAX_NODES)
         ix = np.arange(n, n + len(xy))
         n += len(xy)
         for i, c in enumerate(electrodes):

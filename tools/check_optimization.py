@@ -37,9 +37,9 @@ def coupon_config(name):
     return cfg
 
 
-def check_window():
+def check_window(cards=CARDS):
     cfg = json.loads((ROOT / "examples/dc/window.json").read_bytes())
-    board = analyze(CARDS, pcb=cfg["pcb"])["pcbs"][0]
+    board = analyze(cards, pcb=cfg["pcb"])["pcbs"][0]
     main_island = max(board["islands"], key=lambda p: p["geometry"].area)
     selected = list(copper_domain(board, main_island, [main_island["layer"]]))
     assert len(selected) == 1 and len(board["islands"]) > len(selected)

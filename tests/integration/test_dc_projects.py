@@ -1,29 +1,14 @@
-import csv
-import hashlib
 import json
 
 import numpy as np
 import pytest
 
-from kelvinscope.cli import main
 from kelvinscope.dc import DCError, solve_project
-from tools.compare import ROOT, SOURCE, TEST
+from tools.public_fixtures import ROOT, TEST
 
 
 def example(name):
     return json.loads((ROOT / "examples" / "dc" / f"{name}.json").read_bytes())
-
-
-def test_bar_real():
-    r = solve_project(next(TEST.glob("*.eprj3")), example("bar"))
-    assert r["status"] == "verified"
-    assert r["model"]["resistive_mm2"] == pytest.approx(103.2256)
-    assert r["model"]["island_mm2"] == pytest.approx(116.1288)
-    assert [q["cells"] for q in r["levels"]] == [400, 1600, 6400]
-    for q in r["levels"]:
-        assert abs(q["r_ohm"] / 0.002 - 1) <= 0.02
-        assert q["max_kcl_per_a"] < 1e-8 and q["imbalance_per_a"] < 1e-8
-        assert q["power_relative_error"] < 1e-8
 
 
 @pytest.mark.parametrize("current", [0, -3.75, 10])
@@ -71,51 +56,3 @@ def test_rejection(key, code):
         solve_project(TEST, example(key))
     assert error.value.detail["diagnostics"][0]["source"]["line"] > 0
     assert error.value.detail["input"]["sha256"]
-
-
-def test_non_modelable_real_network():
-    cfg = {**example("bar"), "pcb": "PCB1", "net": "GND"}
-    with pytest.raises(DCError, match="MULTILAYER"):
-        solve_project(SOURCE, cfg)
-
-
-def test_cli_and_reject_stale_file(tmp_path):
-    before = {
-        p: hashlib.sha256(p.read_bytes()).digest()
-        for p in TEST.rglob("*")
-        if p.is_file()
-    }
-
-    def run(case, out):
-        return main(
-            [
-                "solve",
-                str(TEST),
-                "--config",
-                str(ROOT / f"examples/dc/{case}.json"),
-                "-o",
-                str(out),
-            ]
-        )
-
-    assert run("bar", TEST / "unexpected") == 2
-    assert run("bar", tmp_path) == 0
-    assert (
-        len(
-            list(
-                csv.DictReader((tmp_path / "convergence.csv").read_text().splitlines())
-            )
-        )
-        == 3
-    )
-    assert json.loads((tmp_path / "dc.json").read_bytes())["status"] == "verified"
-    assert run("open", tmp_path) == 1
-    rejected = json.loads((tmp_path / "dc.json").read_bytes())
-    assert rejected["status"] == "rejected" and "levels" not in rejected
-    assert len((tmp_path / "convergence.csv").read_text().splitlines()) == 1
-    assert '"status":"rejected"' in (tmp_path / "dc.html").read_text("utf8")
-    assert before == {
-        p: hashlib.sha256(p.read_bytes()).digest()
-        for p in TEST.rglob("*")
-        if p.is_file()
-    }

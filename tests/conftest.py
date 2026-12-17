@@ -1,8 +1,26 @@
 """最小日志夹具，专门用于读取器边界测试，不作为编辑器可投产工程。"""
 
 import json
+import os
 
 import pytest
+
+
+def pytest_addoption(parser):
+    parser.addoption("--private-data", help="历史私有数据的显式根目录")
+    parser.addoption("--fail-on-skip", action="store_true", help="任何跳过均判定失败")
+
+
+def pytest_configure(config):
+    if config.getoption("--private-data"):
+        os.environ["KELVINSCOPE_PRIVATE_DATA"] = config.getoption("--private-data")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if session.config.getoption("--fail-on-skip"):
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter and reporter.stats.get("skipped"):
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def record(t, i, data, ticket=1):

@@ -18,6 +18,8 @@ def main(argv=None):
     )
     cli.add_argument("--version", action="version", version=__version__)
     sub = cli.add_subparsers(dest="cmd", required=True)
+    cleanup = sub.add_parser("cleanup-temp", help="精确清理带归属记录的本程序临时副本")
+    cleanup.add_argument("path", type=Path, help="错误提示中记录的单个临时目录")
     solve = sub.add_parser("solve", help="求解单层、多层及双侧差分采样响应矩阵")
     solve.add_argument("path", type=Path, help=".eprj3 / .eprj2 工程入口或目录")
     solve.add_argument(
@@ -63,6 +65,12 @@ def main(argv=None):
             p.add_argument("-o", "--output", required=True, type=Path)
     a = cli.parse_args(argv)
     try:
+        if a.cmd == "cleanup-temp":
+            from .tempfiles import cleanup as cleanup_copy
+
+            result = cleanup_copy(a.path)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["removed"] else 1
         if a.cmd == "compare":
             from .dc.comparison import command
 

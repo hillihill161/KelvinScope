@@ -26,6 +26,7 @@ from .geometry import (
     rings,
     solid_fill,
     stroke,
+    teardrop,
     xy,
 )
 from .parser import issue, loads, number, string
@@ -278,6 +279,7 @@ class Builder:
                     "FOOTPRINT_NET",
                     "VIA",
                     "FILL",
+                    "TEARDROP",
                     "LINE",
                     "ARC",
                     "POLY",
@@ -653,7 +655,7 @@ class Builder:
                 raise ValueError("负线宽")
             self.cut(r, uid, pose.apply(rings(d["path"], True)), self.stack)
             return
-        if t not in ("LINE", "ARC", "POLY", "FILL", "PAD", "VIA", "POUR"):
+        if t not in ("LINE", "ARC", "POLY", "FILL", "TEARDROP", "PAD", "VIA", "POUR"):
             raise ValueError("未支持的记录或潜在导电几何")
         if t not in ("VIA", "PAD") and layer not in self.stack:
             if layer in (
@@ -717,6 +719,8 @@ class Builder:
             if d["fillStyle"] != "SOLID" or d.get("isBridgingCopper"):
                 raise ValueError("未支持的填充或桥接铜")
             self.primitive(r, uid, net, layer, pose.apply(solid_fill(d)))
+        elif t == "TEARDROP":
+            self.primitive(r, uid, net, layer, pose.apply(teardrop(d)))
         elif t == "POUR":
             boundary = pose.apply(rings(d["path"]))
             self.primitive(r, uid, net, layer, boundary, "boundary")

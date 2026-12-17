@@ -13,12 +13,13 @@ from gerbonara import GerberFile
 
 from kelvinscope.api import analyze
 from kelvinscope.cam import compare, drills, gerber
+from tools.paths import private_root
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT.parent / "outputs/EDA-test"
+DATA = private_root() / "outputs/EDA-test"
 SOURCE = next(DATA.glob("ICE-BREATH-*"), None)
 TEST = next((DATA / "KelvinScope").glob("ICE-*"), None)
-OUT = ROOT / "outputs/evidence"
+OUT = private_root() / "KelvinScope/outputs/evidence"
 
 
 def load(name):

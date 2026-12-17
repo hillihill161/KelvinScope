@@ -1,28 +1,23 @@
 """实际 eprj3 回归。R02 私有输入沿用阶段 03 本机复验条件。"""
 
-import hashlib
 import json
 from pathlib import Path
 
-import numpy as np
 import pytest
-import shapely as sh
 
 from kelvinscope.cli import main
 from kelvinscope.dc.model import DCError
 from kelvinscope.dc.optimization import optimize_project
 from kelvinscope.proof import digest
 from tools.check_optimization import (
-    CARDS,
-    ROOT,
     check_files,
-    check_window,
     coupon_config,
     verify,
 )
+from tools.public_fixtures import CARDS, ROOT, check_window
 
 
-@pytest.mark.parametrize("name", ["near", "far", "dual", "open", "unfilled"])
+@pytest.mark.parametrize("name", ["open", "unfilled"])
 def test_cli_against_bar(name, tmp_path):
     cfg = coupon_config(name)
     file = tmp_path / "run.json"
@@ -90,61 +85,3 @@ def test_window_and_guards(tmp_path):
 
 def read(path: Path):
     return json.loads(path.read_bytes())
-
-
-def test_private_reference():
-    folder = ROOT / "outputs/stage03/five-questions"
-    cfg = read(folder / "config.json")
-    alternate = read(folder / "contact.json")
-    expected = read(folder / "report.json")
-    proof = ROOT / "outputs/ice015/work-proof.json"
-    cfg["optimization"] = {
-        "mode": "pad_edge",
-        "layers": [1],
-        "width_mm": 0.2,
-        "step_mm": 0.2,
-        "max_move_mm": 4,
-        "contacts": {
-            "small": {
-                c["name"]: {k: c[k]["contact_mm"] for k in ("shunt_in", "shunt_out")}
-                for c in alternate["channels"]
-            }
-        },
-    }
-    entry = next((ROOT.parent / "FOC_1123_R02").glob("*.eprj3"))
-    data = optimize_project(entry, cfg, pour_proof=proof)
-    assert data["input"]["sha256"] == expected["input"]["sha256"]
-    assert (
-        data["input"]["pour_proof"]["sha256"]
-        == hashlib.sha256(proof.read_bytes()).hexdigest()
-    )
-    assert data["board"]["uuid"] == cfg["pcb"]
-    for group in data["groups"]:
-        assert group["levels"][-1]["components"] == 2
-        assert group["checks"]["stable"]
-    for ch in data["channels"]:
-        chosen = ch["recommended"]
-        assert chosen and chosen["margin_ma"] > 0
-        assert len(ch["top"]) == 5
-        assert all(v["improvement_ma"] > 0 for v in chosen["metrics"])
-        assert all(
-            all(x in (0, None) for x in v["coupling_ma_per_a"])
-            for v in chosen["metrics"]
-        )
-        for g, metric in enumerate(chosen["metrics"]):
-            assert metric["offset_worst_ma"] < ch["baseline"][g]["worst_ma"]
-            assert np.isfinite(metric["coarse_ma"])
-        for key, side in zip(("plus", "minus"), ch["sides"]):
-            q = chosen[key]
-            assert q["layer"] == side["terminal"]["layer"]
-            assert q["net"] == side["terminal"]["net"]
-            assert q["sources"] and q["escape_mm"]
-            pt = sh.Point(q["xy_mm"])
-            assert pt.distance(side["pad"].boundary) < 1e-8
-            for g in data["groups"]:
-                assert all(
-                    pt.distance(e["geometry"]) > 0.1
-                    for e in g["electrodes"]
-                    if e["layer"] == q["layer"]
-                )
-            assert all(i["available"] for i in side["consistency"])

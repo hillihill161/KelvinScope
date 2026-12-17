@@ -1,0 +1,23 @@
+{
+  "format": "folder",
+  "pcb_count": 1,
+  "boards": {},
+  "schematics": {},
+  "sheets": {},
+  "panels": {},
+  "profile": {
+    "boards": {},
+    "schematics": {},
+    "sheets": {},
+    "panels": {},
+    "pcbs": {
+      "public-k01-bar": {
+        "uuid": "public-k01-bar",
+        "title": "K01-bar",
+        "board": "",
+        "parent_uuid": "",
+        "source": ""
+      }
+    }
+  }
+}

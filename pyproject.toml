@@ -21,4 +21,4 @@ kelvinscope = "kelvinscope.cli:main"
 kelvinscope = ["*.html", "legacy.js", "legacy_verify.js", "dc/*.html"]
 
 [tool.pytest.ini_options]
-testpaths=["tests"]
+testpaths=["tests/unit", "tests/integration"]

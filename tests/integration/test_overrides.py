@@ -1,5 +1,5 @@
 from kelvinscope.api import analyze
-from tools.compare import TEST
+from tools.public_fixtures import TEST
 
 
 def test_invalid_assumption_does_not_supply_shunt():

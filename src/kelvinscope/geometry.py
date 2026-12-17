@@ -70,6 +70,36 @@ def arc(a, b, degrees):
     )
 
 
+def cubic_points(controls):
+    """用控制点到弦段的距离界限控制三次贝塞尔曲线离散误差。"""
+    pending = [controls]
+    points = [controls[0]]
+    while pending:
+        a, b, c, d = pending.pop()
+        chord = LineString([a, d])
+        if max(Point(b).distance(chord), Point(c).distance(chord)) <= SAG:
+            points.append(d)
+            continue
+        if len(pending) + len(points) >= 100000:
+            raise ValueError("贝塞尔曲线离散精度超限")
+
+        def mid(p, q):
+            return tuple((x + y) / 2 for x, y in zip(p, q))
+
+        ab, bc, cd = mid(a, b), mid(b, c), mid(c, d)
+        abc, bcd = mid(ab, bc), mid(bc, cd)
+        center = mid(abc, bcd)
+        pending.extend([(center, bcd, cd, d), (a, ab, abc, center)])
+    return points
+
+
+def teardrop(data):
+    seq = data["path"]
+    if not isinstance(seq, list) or not seq or seq[0] == "R":
+        raise ValueError("泪滴需单个连续多边形路径，不支持矩形指令")
+    return area(path(seq, bezier=True))
+
+
 def path(seq, unit=MIL, *, bezier=False):
     """返回中心线，面积图元由 area 显式闭合。"""
     if not isinstance(seq, list) or not seq:
@@ -106,17 +136,7 @@ def path(seq, unit=MIL, *, bezier=False):
             i += 3
         elif op == "C" and bezier:
             controls = [pts[-1], point(i), point(i + 2), point(i + 4)]
-            for j in range(1, 129):
-                t = j / 128
-                pts.append(
-                    tuple(
-                        (1 - t) ** 3 * a
-                        + 3 * t * (1 - t) ** 2 * b
-                        + 3 * t * t * (1 - t) * c
-                        + t**3 * d
-                        for a, b, c, d in zip(*controls)
-                    )
-                )
+            pts.extend(cubic_points(controls)[1:])
             i += 6
         else:
             raise ValueError(f"不支持的路径指令 {op!r}")

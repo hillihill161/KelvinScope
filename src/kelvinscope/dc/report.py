@@ -54,6 +54,9 @@ def export_dc(result: dict, folder: str | Path):
             "power_relative_error",
             "max_difference_a",
         ]
+        if differential:
+            fields += ["vertices", "adaptive_vertices", "refinement_passes", "span_change",
+                       "matrix_change", "copper_change", "barrel_change_per_a"]
         for i, _ in enumerate(result.get("order", [])):
             fields.extend(f"M_{i + 1}_{j + 1}" for j in range(len(result["order"])))
     if fem:

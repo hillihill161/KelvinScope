@@ -6,8 +6,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
-import warnings
 import zipfile
 from contextlib import contextmanager
 from hashlib import file_digest, sha256
@@ -15,6 +13,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from .parser import issue, loads, number, read_stream, string
+from .tempfiles import temporary_copy
 
 
 def require(ok, message):
@@ -187,71 +186,57 @@ def capture(entry, digest):
         mode in ("HALF_OFFLINE", "OFFLINE"),
         ".eprj2 仅读取本地或半离线模式的副本，请检查 EDA 模式",
     )
-    temp = tempfile.TemporaryDirectory(
-        prefix="kelvinscope-", ignore_cleanup_errors=True
-    )
-    try:
-        with temp as folder:
-            copy = Path(folder).resolve() / "source.eprj2"
-            shutil.copyfile(entry, copy)
+    with temporary_copy(entry, digest) as copy:
+        require(
+            checksum(copy) == digest == stable_digest(entry),
+            "复制时工程已变化，请保存关闭后重试",
+        )
+        with editor_session(exe, copy) as sid:
+            result = call(
+                exe,
+                "invoke",
+                "--session",
+                sid,
+                "--timeout",
+                "135000",
+                "--code-file",
+                str(Path(__file__).with_suffix(".js").resolve()),
+                "--args",
+                json.dumps({"path": copy.as_posix()}),
+            )
             require(
-                checksum(copy) == digest == stable_digest(entry),
-                "复制时工程已变化，请保存关闭后重试",
+                isinstance(result, dict) and result.get("payload"),
+                "EDA 未返回工程快照",
             )
-            with editor_session(exe, copy) as sid:
-                result = call(
-                    exe,
-                    "invoke",
-                    "--session",
-                    sid,
-                    "--timeout",
-                    "135000",
-                    "--code-file",
-                    str(Path(__file__).with_suffix(".js").resolve()),
-                    "--args",
-                    json.dumps({"path": copy.as_posix()}),
-                )
-                require(
-                    isinstance(result, dict) and result.get("payload"),
-                    "EDA 未返回工程快照",
-                )
-                data = snapshot(result.pop("payload"))
-                source = entry.name + "!/snapshot.epru"
-                docs, log = {}, []
-                read_stream(data, source, docs, log)
-                require(docs, "导出中没有可读的 DOCHEAD 文档")
-                profile = catalog(docs, result)
-                for board in result["boards"]:
-                    uid = board["uuid"]
-                    doc = docs["PCB", uid]
-                    if (
-                        result["version"] == "4.1.126"
-                        and doc.active("POUR")
-                        and board["poured"]
-                    ):
-                        verify_copy(exe, sid, copy, doc, log)
-            require(digest == stable_digest(entry), "读取期间原工程已变化，结果无效")
-            return (
-                result,
-                docs,
-                log,
-                profile,
-                {
-                    "client": doctor["bridgeVersion"],
-                    "mode": mode,
-                    "editor": result["version"],
-                    "source": source,
-                    "sha256": sha256(data).hexdigest(),
-                },
-            )
-    finally:
-        # 某些 Windows 客户端在 session close 后仍持有 SQLite 句柄。
-        if Path(temp.name).exists():
-            warnings.warn(
-                f"EDA 仍可能占用临时工程副本，未完全清理 {temp.name}",
-                RuntimeWarning,
-                stacklevel=2,
-            )
+            data = snapshot(result.pop("payload"))
+            source = entry.name + "!/snapshot.epru"
+            docs, log = {}, []
+            read_stream(data, source, docs, log)
+            require(docs, "导出中没有可读的 DOCHEAD 文档")
+            profile = catalog(docs, result)
+            for board in result["boards"]:
+                uid = board["uuid"]
+                doc = docs["PCB", uid]
+                if (
+                    result["version"] == "4.1.126"
+                    and doc.active("POUR")
+                    and board["poured"]
+                ):
+                    verify_copy(exe, sid, copy, doc, log)
+        require(digest == stable_digest(entry), "读取期间原工程已变化，结果无效")
+        return (
+            result,
+            docs,
+            log,
+            profile,
+            {
+                "client": doctor["bridgeVersion"],
+                "mode": mode,
+                "editor": result["version"],
+                "source": source,
+                "sha256": sha256(data).hexdigest(),
+            },
+        )
 
 
 def snapshot(payload):

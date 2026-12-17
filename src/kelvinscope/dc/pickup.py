@@ -353,6 +353,48 @@ def domains(board, models, row, sign, land, orig, o, counts):
         }
 
 
+def edge_candidate(d, o, line, normal, tangent, xy):
+    """Check an arbitrary edge point using the same local escape geometry."""
+    delta = o["offset_mm"]
+    xy = np.asarray(xy, dtype=float)
+    offsets = [xy, xy + tangent * delta, xy - tangent * delta]
+    if not d["safe"].covers(sh.LineString(offsets[1:])) or any(
+        line.distance(sh.Point(q)) > GRID for q in offsets
+    ):
+        return None
+    reach = o["escape_mm"]
+    start = o["width_mm"] / 2 + 1e-5
+    if reach <= start:
+        raise DCError("CONFIG", "escape_mm 需大于半线宽")
+    test = sh.Polygon(
+        [offsets[i] + normal * z for z, i in [(start, 1), (start, 2), (reach, 2), (reach, 1)]]
+    )
+    full = sh.Polygon(
+        [offsets[1], offsets[2], offsets[2] + normal * reach, offsets[1] + normal * reach]
+    )
+    if not d["routing"].covers(full) or not d["escape"].covers(test):
+        return None
+    return np.array(offsets).tolist(), (xy + normal * reach).tolist()
+
+
+def validate_location(d, o, location):
+    """Validate a continuous location without requiring a search-grid hit."""
+    xy = np.asarray(location["xy_mm"], dtype=float)
+    if location.get("kind") == "铜面":
+        area = d["area"]
+        if not area.covers(sh.Point(xy).buffer(o["offset_mm"])):
+            return None
+        delta = o["offset_mm"]
+        coords = [xy, xy + [delta, 0], xy - [delta, 0], xy + [0, delta], xy - [0, delta]]
+        return np.asarray(coords).tolist(), None
+    if location.get("kind") == "焊盘外缘":
+        for line, normal, tangent in d["edges"]:
+            result = edge_candidate(d, o, line, normal, tangent, xy)
+            if result is not None:
+                return result
+    return None
+
+
 def generate(d, o, counts, seeds=None):
     """粗网格及优秀点局部加密，在几何和偏移检查后才读电位。"""
     h = o["step_mm"]
@@ -404,33 +446,9 @@ def generate(d, o, counts, seeds=None):
             xy = np.array(pos.coords[0])
             if seeds is not None and not any(dist(xy, q) <= h * 1.1 for q in seeds):
                 continue
-            offsets = [xy, xy + tangent * delta, xy - tangent * delta]
-            if not d["safe"].covers(sh.LineString(offsets[1:])) or any(
-                line.distance(sh.Point(q)) > GRID for q in offsets
-            ):
-                counts["边缘禁区或偏移越界"] += 1
-                continue
-            reach = o["escape_mm"]
-            start = o["width_mm"] / 2 + 1e-5
-            if reach <= start:
-                raise DCError("CONFIG", "escape_mm 需大于半线宽")
-            test = sh.Polygon(
-                [
-                    offsets[i] + normal * z
-                    for z, i in [(start, 1), (start, 2), (reach, 2), (reach, 1)]
-                ]
-            )
-            # 起点允许接触本焊盘，异网、钻孔及禁布检查覆盖完整短线。
-            full = sh.Polygon(
-                [
-                    offsets[1],
-                    offsets[2],
-                    offsets[2] + normal * reach,
-                    offsets[1] + normal * reach,
-                ]
-            )
-            if not d["routing"].covers(full) or not d["escape"].covers(test):
+            result = edge_candidate(d, o, line, normal, tangent, xy)
+            if result is None:
                 counts["局部引出受阻"] += 1
                 continue
-            d["public"]["edges"].append(sh.LineString(offsets[1:]))
-            yield np.array(offsets).tolist(), (xy + normal * reach).tolist()
+            d["public"]["edges"].append(sh.LineString(result[0][1:]))
+            yield result

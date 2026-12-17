@@ -9,7 +9,8 @@ from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import splu
 
 from .. import __version__
-from .attribution import decompose
+from .adaptive import refine_to
+from .attribution import decompose, probe_functionals
 from .fem import conductance, mesh_contacts
 from .model import DCError, scalar
 from .network import TOL
@@ -17,7 +18,7 @@ from .sampling import build, keys
 from .solve import CHANGE_LIMIT
 
 
-def assemble(m, cfg, mesh, scale):
+def assemble(m, cfg, mesh, scale, *, for_refinement=False):
     patches, links, probes, ends, n = mesh
     channels = m.channels
     k = len(channels)
@@ -67,16 +68,33 @@ def assemble(m, cfg, mesh, scale):
     except RuntimeError as e:
         raise DCError("SINGULAR", "分层方程奇异，请检查接触与端口") from e
 
+    if for_refinement:
+        load = np.column_stack((excitation, probe_functionals(n, probes, channels, shunts)))
+        fields = np.zeros_like(load)
+        fields[keep] = solver.solve(load[keep])
+        if not np.isfinite(fields).all():
+            raise DCError("NUMERIC", "加密用单位场或伴随场非有限")
+        return fields
+
+    def currents(v):
+        flow = g * (v[i] - v[j])
+        return np.bincount(i, weights=flow, minlength=n) - np.bincount(j, weights=flow, minlength=n)
+
+    def correct(v, rhs):
+        # Re-evaluate KCL from branch differences, avoiding cancellation of
+        # the assembled diagonal against nearly equal neighbouring voltages.
+        residual = rhs - currents(v)
+        v[keep] += solver.solve(residual[keep])
+
     def solve(actual, store):
         rhs = excitation @ actual
         v = np.zeros(n)
         v[keep] = solver.solve(rhs[keep])
+        if "adaptive_vertices" in cfg:
+            correct(v, rhs)
         if not np.all(np.isfinite(v)):
             raise DCError("NUMERIC", "电位非有限")
-        flow = g * (v[i] - v[j])
-        out = np.bincount(i, weights=flow, minlength=n) - np.bincount(
-            j, weights=flow, minlength=n
-        )
+        out = currents(v)
         base = float(np.abs(actual).max()) or 1.0
         kcl = float(abs(out - rhs).max() / base)
         imbalance = float(
@@ -201,6 +219,9 @@ def assemble(m, cfg, mesh, scale):
         return solution, fields, v
 
     def attribute(potentials, matrix):
+        if "adaptive_vertices" in cfg:
+            return decompose(mat, solver, keep, labels, patches, walls, shunts, probes,
+                             channels, potentials, matrix, correct=correct)
         return decompose(mat, solver, keep, labels, patches, walls, shunts, probes,
                          channels, potentials, matrix)
 
@@ -266,6 +287,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
     row = dict(
         step_mm=step,
         cells=sum(len(p.tri) for p in patches),
+        vertices=sum(len(p.xy) for p in patches),
         matrix=matrix.tolist(),
         units=units,
         cases=cases,
@@ -326,25 +348,44 @@ def convergence(old, row):
     )
 
 
+def refinement_fields(m, cfg, mesh):
+    scale = {"shunt": 1.0, "copper": 1.0, "plating": 1.0, "span": 1.0, "rho": 1.0}
+    return assemble(m, cfg, mesh, scale, for_refinement=True)
+
+
 def solve_differential(board, cfg, *, capture=None):
     from .sampling_view import overview
 
     m = build(board, cfg)
     levels = []
-    for h in cfg["steps_mm"]:
+    targets = cfg.get("adaptive_vertices", [])
+    schedule = [(h, None) for h in cfg["steps_mm"]]
+    schedule.extend((cfg["steps_mm"][-1], target) for target in targets)
+    for index, (h, target) in enumerate(schedule):
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
-                mesh = mesh_contacts(m, cfg, h, m.electrodes)
+                if target is None:
+                    mesh = mesh_contacts(m, cfg, h, m.electrodes)
+                else:
+                    mesh, passes = refine_to(m, cfg, mesh, h, target, refinement_fields)
                 row, field = responses(
                     m, cfg, mesh, h,
-                    final=capture is None and h == cfg["steps_mm"][-1],
-                    capture=capture if h in cfg["steps_mm"][-2:] else None,
+                    final=capture is None and index == len(schedule) - 1,
+                    capture=capture if index >= len(schedule) - 2 else None,
                 )
+                if target is not None:
+                    row.update(adaptive_vertices=target, refinement_passes=passes)
                 if levels:
                     convergence(levels[-1], row)
+                if len(levels) >= 2:
+                    span = dict(row)
+                    convergence(levels[-2], span)
+                    row["span_change"] = span["relative_change"]
                 levels.append(row)
         except DCError as exc:
             exc.detail["step_mm"] = h
+            if target is not None:
+                exc.detail["target_vertices"] = target
             raise
         except (ArithmeticError, sh.GEOSException) as exc:
             raise DCError("NUMERIC", str(exc), step_mm=h) from exc
@@ -360,6 +401,8 @@ def solve_differential(board, cfg, *, capture=None):
         x["cells"] < y["cells"] for x, y in itertools.pairwise(levels)
     )
     stable = refined and levels[-1]["relative_change"] <= CHANGE_LIMIT
+    if targets:
+        stable = stable and max(levels[-1]["span_change"], levels[-2]["relative_change"]) <= CHANGE_LIMIT
     return {
         "schema": "kelvinscope.differential.1",
         "version": __version__,
@@ -388,6 +431,8 @@ def solve_differential(board, cfg, *, capture=None):
         "checks": {
             "stable": stable,
             "refined": refined,
+            "span_change": levels[-1].get("span_change"),
+            "span_required": bool(targets),
             "change_limit": CHANGE_LIMIT,
             "kcl_and_energy_limit": TOL,
         },

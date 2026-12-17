@@ -1,0 +1,6 @@
+{"type":"DOCHEAD","ticket":1}||{"docType":"PCB","uuid":"public-k01-bar","client":"kelvinscope-example","editVersion":"4.1.126"}|
+{"type":"META","ticket":2,"id":"META"}||{"title":"K01-bar"}|
+{"type":"BOARD","ticket":3,"id":"BOARD"}||{"path":[["R",-100,100,300,300,0,0]]}|
+{"type":"FILL","ticket":4,"id":"RET"}||{"layerId":1,"netName":"RET","fillStyle":"SOLID","path":[["R",0,0,100,100,0,0]]}|
+{"type":"PAD","ticket":5,"id":"IN"}||{"centerX":-10,"centerY":-50,"netName":"RET","layerId":1,"num":"IN","padAngle":0,"plated":false,"hole":null,"defaultPad":{"padType":"RECT","width":20,"height":100}}|
+{"type":"PAD","ticket":6,"id":"OUT"}||{"centerX":110,"centerY":-50,"netName":"RET","layerId":1,"num":"OUT","padAngle":0,"plated":false,"hole":null,"defaultPad":{"padType":"RECT","width":20,"height":100}}|

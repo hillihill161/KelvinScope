@@ -9,7 +9,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-out = Path("outputs/evidence")
+from tools.paths import private_root
+
+out = private_root() / "KelvinScope/outputs/evidence"
 
 
 def cli(*args):
@@ -65,9 +67,9 @@ def run(mode="all"):
         )
     finally:
         close(sid)
-    source = next(Path("../outputs/EDA-test").glob("ICE-BREATH-*"))
+    source = next((private_root() / "outputs/EDA-test").glob("ICE-BREATH-*"))
     if mode == "coupon":
-        source = next(Path("../outputs/EDA-test/KelvinScope").glob("ICE-*"))
+        source = next((private_root() / "outputs/EDA-test/KelvinScope").glob("ICE-*"))
     for name in ["coupon"] if mode == "coupon" else ["original", "bottom"]:
         with tempfile.TemporaryDirectory(dir=root, prefix="ks-check-") as tmp:
             copy = shutil.copytree(source, Path(tmp), dirs_exist_ok=True)

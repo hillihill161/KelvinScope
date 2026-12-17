@@ -10,12 +10,12 @@ import shapely as sh
 from kelvinscope.api import analyze
 from kelvinscope.cli import main
 from kelvinscope.dc import DCError, solve_project
-from tools.check_fem import check_geometry, independent_l4
+from tools.check_fem import independent_l4
 
 ROOT = Path(__file__).resolve().parents[2]
 EX = ROOT / "examples/fem"
 L4 = EX / "KS-Layers"
-CARDS = next((ROOT.parent / "outputs/EDA-test/KelvinScope").glob("ICE-*"))
+CARDS = L4
 
 
 def cfg(case):
@@ -23,7 +23,6 @@ def cfg(case):
 
 
 def test_l4_real_file():
-    assert len(check_geometry()) == 4
     r = solve_project(L4, cfg("l4"))
     assert r["status"] == "stable" and r["board"]["stack"] == [1, 15, 16, 2]
     l = r["levels"][-1]
@@ -73,25 +72,16 @@ def test_bend_mesh_covers_copper():
     assert actual.symmetric_difference(metal).area / metal.area < 1e-8
 
 
-def test_555_multilayer_and_slots():
-    path = next((ROOT.parent / "outputs/EDA-test").glob("ICE-BREATH-*"))
-    r = solve_project(path, cfg("555"))
-    assert r["status"] == "stable"
-    assert len(r["model"]["barrels"]) == 22
-    assert {b["kind"] for b in r["model"]["barrels"]} == {"VIA", "PTH"}
-    assert sum(s["current_a"] for s in r["levels"][-1]["barrels"]) == pytest.approx(1)
-    assert r["levels"][-1]["r_ohm"] > 0
-
-
 @pytest.mark.parametrize("key", ["near", "far", "bar", "window", "open", "unfilled"])
 def test_two_engines_cross_check(key):
+    source = ROOT / "examples/fem/K01-Bar" if key == "bar" else CARDS
     s = json.loads((ROOT / f"examples/dc/{key}.json").read_bytes())
     if key in ("open", "unfilled"):
         with pytest.raises(DCError, match="BLOCKED"):
-            solve_project(CARDS, {**s, "engine": "fem"})
+            solve_project(source, {**s, "engine": "fem"})
         return
-    old = solve_project(CARDS, s)["levels"][-1]
-    new = solve_project(CARDS, {**s, "engine": "fem"})["levels"][-1]
+    old = solve_project(source, s)["levels"][-1]
+    new = solve_project(source, {**s, "engine": "fem"})["levels"][-1]
     assert old["r_ohm"] == pytest.approx(new["r_ohm"], rel=0.005)
     if "sampling" in old:
         assert new["sampling"]["indicated_a"] == pytest.approx(

@@ -4,8 +4,10 @@ import json
 import shutil
 from pathlib import Path
 
+from tools.paths import private_root
+
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT.parent / "outputs/EDA-test/KelvinScope/ICE-KelvinScope-2752C"
+SRC = private_root() / "outputs/EDA-test/KelvinScope/ICE-KelvinScope-2752C"
 DEST = ROOT / "examples/fem/KS-Layers"
 
 

@@ -1,0 +1,86 @@
+{
+  "engine": "differential",
+  "pcb": "P",
+  "rho_ohm_m": 1.75e-08,
+  "stackup": [
+    {
+      "layer": 1,
+      "z_mm": 0,
+      "thickness_um": 35
+    },
+    {
+      "layer": 2,
+      "z_mm": 1.5,
+      "thickness_um": 35
+    }
+  ],
+  "steps_mm": [
+    0.25,
+    0.15,
+    0.1
+  ],
+  "channels": [
+    {
+      "name": "X",
+      "sources": [
+        {
+          "net": "X",
+          "pad": "Xs",
+          "layer": 1,
+          "weight": 1
+        }
+      ],
+      "sink": {
+        "net": "R",
+        "pad": "out",
+        "layer": 1
+      },
+      "shunt_in": {
+        "net": "X",
+        "pad": "Xp",
+        "layer": 1
+      },
+      "shunt_out": {
+        "net": "R",
+        "pad": "neg",
+        "layer": 1
+      },
+      "ohm": 0.005,
+      "direction": 1,
+      "polarity": 1,
+      "sense_plus": {
+        "net": "X",
+        "pad": "Xp",
+        "layer": 1
+      },
+      "sense_minus": {
+        "net": "R",
+        "pad": "sense",
+        "layer": 1
+      }
+    }
+  ],
+  "cases_a": [
+    {
+      "X": 0
+    },
+    {
+      "X": 5
+    },
+    {
+      "X": -5
+    }
+  ],
+  "optimization": {
+    "fixed": {
+      "X": [
+        "plus"
+      ]
+    },
+    "step_mm": 0.32,
+    "radius_mm": 6
+  },
+  "origins": {
+    "assumed": "合成单层直流回归夹具，接触及材料均为指定模型参数"
+  }
+}

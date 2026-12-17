@@ -600,9 +600,12 @@ def optimize_board(board, config):
         for level in r["levels"]:
             levels.append(
                 {
-                    k: level[k]
+                    k: level.get(k)
                     for k in (
                         "step_mm",
+                        "vertices",
+                        "adaptive_vertices",
+                        "span_change",
                         "nodes",
                         "cells",
                         "matrix",

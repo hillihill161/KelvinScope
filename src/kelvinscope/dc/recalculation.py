@@ -16,9 +16,7 @@ from .sampling import settings
 def field_grid(field, folder, number, pitch=0.2):
     """Area-weighted display values. Never use this raster to measure a voltage."""
     layers = {}
-    triangles = {}
     for p in field:
-        key = str(p["island"])
         xy = np.asarray(p["xy_mm"])
         tri = np.asarray(p["triangles"])
         corners = xy[tri]
@@ -42,14 +40,23 @@ def field_grid(field, folder, number, pitch=0.2):
             for x in row:
                 cols.append(np.bincount(idx,x) if x is not None else np.zeros(len(bins)))
         layers.setdefault(p["layer"],[]).extend(np.stack(cols,axis=1).round(13).tolist())
-        triangles[key+"xy"]=xy
-        triangles[key+"tri"]=tri
-        triangles[key+"v"]=np.asarray(volts).T
-    np.savez(folder/f"mesh-{number}.npz", **triangles)
-    (folder/f"field-{number}.js").write_text("window.showField("+serialize(dict(pitch=pitch,layers=layers))+")","utf8")
+    save_mesh(field,folder/f"mesh-{number}.npz")
+    (folder/f"field-{number}.js").write_text("window.showField("+serialize({"pitch": pitch,"layers": layers})+")","utf8")
 
 
-def solve_version(board, config, folder, *, workers=1):
+def save_mesh(field,path):
+    """Save original triangles and unit potentials for independent sampling."""
+    triangles={}
+    for p in field:
+        key=str(p["island"])
+        triangles[key+"xy"]=np.asarray(p["xy_mm"])
+        triangles[key+"tri"]=np.asarray(p["triangles"])
+        triangles[key+"v"]=np.asarray([u["v"] if u else np.zeros(len(p["xy_mm"]))
+                                       for u in p["units"]]).T
+    np.savez(path,**triangles)
+
+
+def solve_version(board, config, folder, *, workers=1, prediction_steps=None):
     folder = Path(folder)
     folder.mkdir(parents=True,exist_ok=False)
     cfg = dict(config)
@@ -62,6 +69,10 @@ def solve_version(board, config, folder, *, workers=1):
         start=perf_counter()
         result=solve_differential(board,params)
         field_grid(result.pop("field"),folder,i)
+        if prediction_steps is not None and prediction_steps<len(params["steps_mm"]):
+            original=dict(params,steps_mm=params["steps_mm"][:prediction_steps])
+            reference=solve_differential(board,original)
+            save_mesh(reference["field"],folder/f"prediction-mesh-{i}.npz")
         result.pop("view")
         for level in result["levels"]:
             for sol in level["cases"]+level["units"]:

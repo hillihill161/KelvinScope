@@ -30,7 +30,7 @@ def identity(old, new, allowed_pads=()):
     require(set(old["declared_nets"])==set(new["declared_nets"]),"NET","网络清单不同")
     for kind, names in [("components","ref device footprint_id value part center_mm angle layer"),
                         ("pads","ref num component net layers center_mm angle plated")]:
-        def entries(b):
+        def entries(b, names=names, kind=kind):
             return {r["id"]:[r.get(n) for n in names.split()] for r in b[kind]}
         a,b=entries(old),entries(new)
         changed=[k for k in a if a[k]!=b.get(k)]
@@ -59,8 +59,8 @@ def landing(board,model,row,sign,target=None):
     lines=[p for p in parts if p["type"] in TRACK and p["net"]==net and p.get("centerline") is not None]
     merged=sh.line_merge(sh.MultiLineString([p["centerline"] for p in lines]))
     paths=[g for g in sh.get_parts(merged) if g.intersects(probe.geometry)]
-    data=dict(probe=probe.spec,layer=layer,net=net,xy_mm=orig["xy_mm"],kind=orig["kind"],
-              path_mm=[],tracks=[],length_mm=0,review=[],terminal=land.spec)
+    data={"probe": probe.spec,"layer": layer,"net": net,"xy_mm": orig["xy_mm"],"kind": orig["kind"],
+              "path_mm": [],"tracks": [],"length_mm": 0,"review": [],"terminal": land.spec}
     direct=any(probe.spec["id"]==p.spec["id"] for p in model.electrodes)
     fills=[p for p in parts if p["net"]==net and p["type"] in ("FILL","POURED")]
     if len(paths)==1:
@@ -75,7 +75,7 @@ def landing(board,model,row,sign,target=None):
         early=metal.difference(land.geometry.union(probe.geometry)).intersection(cover)
         gaps=[metal.distance(i["geometry"]) for i in board["islands"] if i["layer"]==layer and i["net"]!=net]
         data.update(path_mm=list(path.coords),end_mm=list(path.coords[-1]),length_mm=path.length,
-                    tracks=[dict(id=p["id"],width_mm=p["width_mm"],source=p["source"]) for p in used],
+                    tracks=[{"id": p["id"],"width_mm": p["width_mm"],"source": p["source"]} for p in used],
                     pour_entry_mm=pour,pad_entry_mm=entry,extra_overlap_mm2=early.area,
                     min_other_net_mm=min(gaps,default=None))
         if entry:
@@ -127,29 +127,29 @@ def geometry_diff(old,new):
         x,y=a.get(key),b.get(key)
         if x and y and x["net"]==y["net"] and x["geometry"].equals(y["geometry"]):
             continue
-        changes.append(dict(action="modified" if x and y else "added" if y else "deleted",
-                            type=key[2],before=export(x) if x else None, after=export(y) if y else None))
+        changes.append({"action": "modified" if x and y else "added" if y else "deleted",
+                            "type": key[2],"before": export(x) if x else None, "after": export(y) if y else None})
     layers=[]
     for layer in old["stack"]:
-        def copper(board):
+        def copper(board, layer=layer):
             return [i for i in board["islands"] if i["layer"]==layer]
         left,right=copper(old),copper(new)
         def merged(items):
             return sh.union_all([p["geometry"] for p in items])
         def vanished(items,other):
             return [p["id"] for p in items if not any(p["net"]==q["net"] and p["geometry"].intersects(q["geometry"]) for q in other)]
-        def pours(items):
+        def pours(items, layer=layer):
             return merged(p for p in items.values() if p["layer"]==layer and p["type"]=="POURED")
         u,v=merged(left),merged(right)
         p,q=pours(a),pours(b)
-        layers.append(dict(layer=layer,before=len(left),after=len(right),lost=vanished(left,right),born=vanished(right,left),
-                           copper_added_mm2=v.difference(u).area,copper_removed_mm2=u.difference(v).area,
-                           pour_added_mm2=q.difference(p).area,pour_removed_mm2=p.difference(q).area,
-                           pour_added=q.difference(p),pour_removed=p.difference(q),
-                           removed=u.difference(v),added=v.difference(u),common=u.intersection(v)))
+        layers.append({"layer": layer,"before": len(left),"after": len(right),"lost": vanished(left,right),"born": vanished(right,left),
+                           "copper_added_mm2": v.difference(u).area,"copper_removed_mm2": u.difference(v).area,
+                           "pour_added_mm2": q.difference(p).area,"pour_removed_mm2": p.difference(q).area,
+                           "pour_added": q.difference(p),"pour_removed": p.difference(q),
+                           "removed": u.difference(v),"added": v.difference(u),"common": u.intersection(v)})
     def links(board):
         return {x["id"]:[x["net"],sorted(x["layers"])] for x in board["links"]}
     x,y=links(old),links(new)
-    return dict(bounds=old["outline"].bounds,outline=old["outline"],layers=layers,changes=changes,
-                counts=[old["counts"],new["counts"]],via_changes=[dict(id=k,before=x.get(k),after=y.get(k)) for k in sorted(x.keys()|y.keys()) if x.get(k)!=y.get(k)],
-                track_counts=dict(Counter(c["action"] for c in changes if c["type"] in TRACK)))
+    return {"bounds": old["outline"].bounds,"outline": old["outline"],"layers": layers,"changes": changes,
+                "counts": [old["counts"],new["counts"]],"via_changes": [{"id": k,"before": x.get(k),"after": y.get(k)} for k in sorted(x.keys()|y.keys()) if x.get(k)!=y.get(k)],
+                "track_counts": dict(Counter(c["action"] for c in changes if c["type"] in TRACK))}

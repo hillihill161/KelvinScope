@@ -15,6 +15,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 
 from kelvinscope.api import analyze
+from tools.paths import private_root
 
 if __package__:
     from .compare import compare, drills, gerber
@@ -22,7 +23,7 @@ else:
     from compare import compare, drills, gerber
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / "outputs/fem"
+DEST = private_root() / "KelvinScope/outputs/fem"
 CASE = ROOT / "examples/fem"
 
 
@@ -155,7 +156,7 @@ def verify(folder=DEST):
         source = (
             CASE / "KS-Layers"
             if key != "555"
-            else next((ROOT.parent / "outputs/EDA-test").glob("ICE-BREATH-*"))
+            else next((private_root() / "outputs/EDA-test").glob("ICE-BREATH-*"))
         )
         for name, digest in result["input"]["sha256"].items():
             require(
@@ -273,7 +274,7 @@ def main():
     folder = args.results.resolve()
     require(
         not folder.is_relative_to(CASE.resolve())
-        and not folder.is_relative_to((ROOT.parent / "outputs/EDA-test").resolve()),
+        and not folder.is_relative_to((private_root() / "outputs/EDA-test").resolve()),
         "不能写入输入工程",
     )
     if args.rerun:
@@ -282,7 +283,7 @@ def main():
             source = (
                 CASE / "KS-Layers"
                 if key != "555"
-                else next((ROOT.parent / "outputs/EDA-test").glob("ICE-BREATH-*"))
+                else next((private_root() / "outputs/EDA-test").glob("ICE-BREATH-*"))
             )
             cmd = [
                 sys.executable,

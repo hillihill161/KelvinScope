@@ -9,7 +9,8 @@ import pytest
 
 from kelvinscope.cli import main
 from kelvinscope.dc import DCError, solve_project
-from tools.check_response import CARDS, ROOT, verify
+from tools.check_response import verify
+from tools.public_fixtures import CARDS, ROOT
 
 
 def example():

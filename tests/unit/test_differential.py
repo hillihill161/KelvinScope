@@ -230,6 +230,12 @@ def test_local_error_matches_independent_segments(factory, via):
     np.testing.assert_allclose(attr["total_ma_per_a"], 1000 * (independent(wall * 0.5) - np.eye(2)), atol=1e-8)
     np.testing.assert_allclose(sum(np.array(r["matrix_ma_per_a"]) for r in attr["regions"]), attr["copper_ma_per_a"], atol=1e-8)
     assert attr["closure_ma_per_a"] < 1e-8
+    assert attr["end_to_end_closure_ma_per_a"] < 1e-8
+    assert attr["closure_ma_per_a"] == max(
+        attr["reading_closure_ma_per_a"],
+        attr["decomposition_closure_ma_per_a"],
+        attr["end_to_end_closure_ma_per_a"],
+    )
     assert attr["adjoint_residual"] < 1e-8
     for case in last["cases"]:
         np.testing.assert_allclose(np.array(attr["total_ma_per_a"]) @ case["actual_a"], [r["error_ma"] for r in case["readings"]], atol=1e-8)

@@ -13,9 +13,10 @@ from shapely.geometry import shape
 
 from kelvinscope.cam import compare, gerber
 from kelvinscope.cli import main as cli
+from tools.paths import private_root
 
 ROOT = Path(__file__).resolve().parents[1]
-CARDS = ROOT.parent / "outputs/EDA-test/KelvinScope/ICE-KelvinScope-2752C"
+CARDS = private_root() / "outputs/EDA-test/KelvinScope/ICE-KelvinScope-2752C"
 
 
 def lumped(ohms, shared, directions, currents):

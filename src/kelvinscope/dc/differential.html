@@ -193,7 +193,8 @@ canvas.onpointercancel=()=>drag=null;
 function matrix(){
  $('matrix').innerHTML=table(['读数 / 激励 A',...D.order,'增益偏差 %','其他路 → 本路 mA/A','电位参考组'],H.map((c,i)=>[c.name,...L.matrix[i].map(x=>fmt(x,7)),fmt(L.gain_error_pct[i]),L.coupling_ma_per_a[i].map((x,k)=>x==null?'':D.order[k]+' '+fmt(x,5)).filter(Boolean).join('，')||'—',L.groups[i]+1]));
  $('coupling').textContent=L.components+' 个独立导电分量，各自以首个出口为 0 V。'+(L.components===H.length&&H.length>1?'各路没有共同的导电路径，模型内交叉项为零。':'各列依次施加 1 A，其余激励置零。')+'不同参考组之间不可直接比较绝对电位。';
- $('checks').innerHTML=table(['步长 mm','三角形','节点',...D.order.map(x=>x+' 增益 %'),'最大变化 %','孔段变化 A/A','端口差 A/A','KCL A/A','功率相对差','预测差 A'],D.levels.map(r=>[r.step_mm,r.cells,r.nodes,...r.gain_error_pct.map(x=>fmt(x,5)),r.relative_change==null?'—':fmt(r.relative_change*100),fmt(r.barrel_change_per_a),fmt(r.imbalance_per_a),fmt(r.max_kcl_per_a),fmt(r.power_relative_error),fmt(r.max_difference_a)]));
+ $('checks').innerHTML=table(['背景步长 mm','顶点','三角形','节点',...D.order.map(x=>x+' 增益 %'),'相邻变化 %','跨三档变化 %','孔段变化 A/A','端口差 A/A','KCL A/A','功率相对差','预测差 A'],D.levels.map(r=>[r.step_mm,(r.adaptive_vertices?'局部加密 ':'')+r.vertices,r.cells,r.nodes,...r.gain_error_pct.map(x=>fmt(x,5)),r.relative_change==null?'—':fmt(r.relative_change*100),r.span_change==null?'—':fmt(100*r.span_change,4),fmt(r.barrel_change_per_a),fmt(r.imbalance_per_a),fmt(r.max_kcl_per_a),fmt(r.power_relative_error),fmt(r.max_difference_a)]));
+ $('checks').insertAdjacentHTML('afterend','<p class="note">跨三档变化比较本档和前两档中的较早一档。'+(D.checks.span_required?'局部加密要求末三档的两次相邻变化及首末变化均不超过 1%。':'常规网格按末两档判定稳定，跨档变化用于提示敏感性。')+'</p>');
  $('sensitivity').innerHTML=table(['参数变化',...D.order.map(x=>x+' 增益偏差 %')],Object.entries({'基线':L,...D.sensitivity}).map(([k,v])=>[k,...v.gain_error_pct.map(n=>fmt(n,5))]));
  const heads=['通道','器件','焊盘','网络','层','中心 mm','线入焊盘 mm','线入覆铜 mm','物理区','PCB 行号'],rows=[];
  H.forEach((c,i)=>{

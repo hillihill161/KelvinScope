@@ -1,0 +1,16 @@
+{
+  "pcbs": {
+    "K02-far": {
+      "ports": {
+        "sense_minus": {
+          "pad": "KA",
+          "net": "RET"
+        },
+        "return": {
+          "pad": "K2",
+          "net": "RET"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+name: Public regression
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.7'
+          architecture: x64
+      - name: Locate project
+        run: |
+          $project = if (Test-Path KelvinScope/pyproject.toml) { 'KelvinScope' } else { '.' }
+          "KS_PROJECT=$project" >> $env:GITHUB_ENV
+      - name: Install locked dependencies and product wheel
+        run: |
+          Set-Location $env:KS_PROJECT
+          python -m venv .venv
+          ./.venv/Scripts/python.exe -m pip install --require-hashes -r requirements-win-amd64-cp314.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m pip install --require-hashes -r requirements-build.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m pip wheel --no-deps --no-build-isolation . -w dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m pip install --no-index --no-deps dist/kelvinscope-0.6.0-py3-none-any.whl
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m pip check
+      - name: Test installed product and public examples
+        run: |
+          Set-Location $env:KS_PROJECT
+          ./.venv/Scripts/python.exe -c "from pathlib import Path; import kelvinscope; p=Path(kelvinscope.__file__); print(p); assert 'site-packages' in p.parts"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -B -X utf8 -m pytest -q --fail-on-skip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -B -X utf8 -m tools.public_demo --output-root runs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -B -X utf8 -m tools.build_source dist/KelvinScope-source.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-regression
+          path: |
+            **/runs/**
+            **/dist/**

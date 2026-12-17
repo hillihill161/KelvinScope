@@ -6,7 +6,7 @@ from scipy.spatial import Delaunay, QhullError, cKDTree
 
 from .model import DCError
 
-MAX_NODES = 160_000
+MAX_NODES = 181_000
 EPS = 1e-8
 
 
@@ -64,14 +64,22 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
     if np.any(segments[:, 0] == segments[:, 1]):
         raise DCError("MESH_SHAPE", "边界段退化")
     nx, ny = max(1, int(np.ceil((u - x) / h))), max(1, int(np.ceil((v - y) / h)))
-    if nx * ny > MAX_NODES * 10 or len(xy) > limit:
-        raise DCError("MESH_LIMIT", "三角网格边界或外框超限")
+    if nx * ny > MAX_NODES * 10:
+        raise DCError("MESH_LIMIT", "三角网格外框预估超限",
+                      requested_nodes_estimate=nx * ny, available_nodes=limit,
+                      refinement="outer_grid")
+    if len(xy) > limit:
+        raise DCError("MESH_LIMIT", "三角网格边界或外框超限",
+                      requested_nodes=len(xy), available_nodes=limit,
+                      refinement="boundary")
     cx = x + (np.arange(nx) + 0.5) * (u - x) / nx
     cy = y + (np.arange(ny) + 0.5) * (v - y) / ny
     sh.prepare(copper)
     j, i = np.nonzero(sh.contains_xy(copper, cx[None, :], cy[:, None]))
     if len(i) > limit:
-        raise DCError("MESH_LIMIT", "三角网格节点超限")
+        raise DCError("MESH_LIMIT", "三角网格节点超限",
+                      requested_nodes=len(i) + len(xy), available_nodes=limit,
+                      refinement="interior")
     pts = np.stack([cx[i], cy[j]], axis=1)
     # 仅测到顶点的距离会漏掉恰落在长边内部的采样点（尤其是槽孔）。
     tree = sh.STRtree(sh.linestrings(ends))
@@ -97,7 +105,9 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
                 samples = samples[cKDTree(pts).query(samples)[0] > 0.4 * spacing]
                 pts = np.vstack([pts, samples])
                 if len(pts) + len(xy) > limit:
-                    raise DCError("MESH_LIMIT", "接触区加密后节点超限")
+                    raise DCError("MESH_LIMIT", "接触区加密后节点超限",
+                                  requested_nodes=len(pts) + len(xy),
+                                  available_nodes=limit, refinement="contact")
     lattice = cKDTree(pts)
     new_points = []
     total = len(pts) + len(xy)
@@ -140,7 +150,9 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
                 if len(samples):
                     total += len(samples)
                     if total > limit:
-                        raise DCError("MESH_LIMIT", "孔周加密后节点超限")
+                        raise DCError("MESH_LIMIT", "孔周加密后节点超限",
+                                      requested_nodes=total, available_nodes=limit,
+                                      refinement="via_rim")
                     new_points.append(samples)
             offset += spacing
             spacing *= 1.6
@@ -149,7 +161,9 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
     for _ in range(24):
         n = len(xy)
         if n > limit:
-            raise DCError("MESH_LIMIT", "网格节点超限，增大步长或缩小所选网络")
+            raise DCError("MESH_LIMIT", "网格节点超限，增大步长或缩小所选网络",
+                          requested_nodes=n, available_nodes=limit,
+                          refinement="constraint")
         try:
             tri = Delaunay(xy - xy.mean(axis=0)).simplices.astype(np.int64)
         except QhullError as exc:

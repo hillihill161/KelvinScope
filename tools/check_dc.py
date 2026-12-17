@@ -14,8 +14,10 @@ from gerbonara import GerberFile
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 
+from tools.paths import private_root
+
 ROOT = Path(__file__).resolve().parents[1]
-INPUT = ROOT.parent / "outputs/EDA-test/KelvinScope"
+INPUT = private_root() / "outputs/EDA-test/KelvinScope"
 OUTPUT = ROOT / "outputs/dc"
 CASES = ("bar", "near", "far", "window", "open", "unfilled")
 PROJECT = INPUT / "ICE-KelvinScope-2752C"

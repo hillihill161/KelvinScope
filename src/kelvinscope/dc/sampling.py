@@ -8,6 +8,7 @@ import shapely as sh
 
 from .model import Contact, DCError, scalar
 from .stack import barrels, layers_for, terminal
+from .triangles import MAX_NODES
 
 
 @dataclass
@@ -44,6 +45,7 @@ def settings(cfg):
             "comparison",
             "sensitivity",
             "external_return",
+            "adaptive_vertices",
         ),
     )
     if (
@@ -61,6 +63,15 @@ def settings(cfg):
         scalar(h, "steps_mm")
     if any(x <= y for x, y in pairwise(steps)):
         raise DCError("MESH_STEP", "网格步长须严格递减")
+    if "adaptive_vertices" in cfg:
+        targets = cfg["adaptive_vertices"]
+        if (not isinstance(targets, list) or not 3 <= len(targets) <= 8
+                or any(type(t) is not int or t <= 0 for t in targets)
+                or any(b * 4 < a * 5 for a, b in pairwise(targets))):
+            raise DCError("MESH_STEP", "adaptive_vertices 需要 3 至 8 档正整数，每档至少增加 25%")
+        if targets[-1] > MAX_NODES:
+            raise DCError("MESH_LIMIT", "局部加密目标超出节点预算", refinement="adaptive",
+                          requested_nodes=targets[-1], available_nodes=MAX_NODES)
     if not isinstance(cfg["channels"], list) or not cfg["channels"]:
         raise DCError("CONFIG", "至少需要一个通道")
     names = set()
