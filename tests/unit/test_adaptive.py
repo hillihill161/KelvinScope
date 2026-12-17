@@ -8,9 +8,23 @@ import shapely as sh
 from test_differential import config, coupon, independent
 
 from kelvinscope.dc import DCError, differential, solve_board
-from kelvinscope.dc.adaptive import split, topology
+from kelvinscope.dc.adaptive import pass_budget, split, topology
 from kelvinscope.dc.sampling import settings
 from kelvinscope.dc.triangles import MAX_NODES, geometry_matrix, triangle_edges
+
+
+def test_dense_seed_preserves_early_residual_updates():
+    count = 74_000
+    batches = []
+    while count < 110_000:
+        step = pass_budget(count, 110_000 - count, 200_000, len(batches))
+        batches.append(step)
+        count += step
+    assert len(batches) >= 5 and count == 110_000
+    assert batches[0] < batches[1] < batches[2] < batches[3]
+    assert pass_budget(count, 28_000, 200_000, len(batches)) == 14_000
+    assert pass_budget(30, 50, 100, 0) == 10
+    assert pass_budget(30, 50, 2, 1) == 2
 
 
 def test_midpoints_conform_for_all_shared_edge_patterns():

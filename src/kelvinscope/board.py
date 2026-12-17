@@ -212,7 +212,10 @@ def confirmed_hole(editor, component, pad, center):
 class Builder:
     def __init__(self, d, project, docs, schematics, *, verified_units=None):
         self.d = d
-        self.legacy = d.editor is not None and d.head.get("editVersion") == "3.2.91"
+        # The conversion to a directory project can preserve the old PCB
+        # records. Pad units follow DOCHEAD, not the presence of an editor.
+        self.legacy_pads = d.head.get("editVersion") == "3.2.91"
+        self.legacy = d.editor is not None and self.legacy_pads
         self.verified_units = verified_units or {}
         self.docs = docs
         self.sch = schematics
@@ -495,12 +498,12 @@ class Builder:
             and d["padOffsetX"] == d["padOffsetY"] == 0
             and default["padType"] == "ELLIPSE"
             and default["width"] == default["height"] == hole["width"]
-            and (self.legacy or confirmed_hole(self.d.editor, c, r, center))
+            and (self.legacy_pads or confirmed_hole(self.d.editor, c, r, center))
         )
         copper = []
         for i in layers:
             spec = shapes.get(i, default)
-            g = pose.apply(local.apply(pad_shape(spec, relative_radius=self.legacy)))
+            g = pose.apply(local.apply(pad_shape(spec, relative_radius=self.legacy_pads)))
             if drill_only:
                 if not (
                     spec["padType"] == "ELLIPSE"

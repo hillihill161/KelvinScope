@@ -43,7 +43,7 @@ tr.pick{cursor:pointer}tr.chosen{background:#dcf2ea;color:#005e52;font-weight:60
 </main>
 <script type="application/json" id="data">DATA_BLOCK</script>
 <script>
-const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id),esc=v=>String(v).replace(/[&<>"']/g,x=>'&#'+x.charCodeAt(0)+';'),fmt=(v,n=3)=>v==null?'—':Number(v).toFixed(n),xy=a=>a.map(v=>fmt(v,4)).join(', '),set=(id,s)=>$(id).innerHTML=s;
+const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id),esc=v=>String(v).replace(/[&<>"']/g,x=>'&#'+x.charCodeAt(0)+';'),fmt=(v,n=3)=>Number.isFinite(v)?v.toFixed(n):'—',xy=a=>a.map(v=>fmt(v,4)).join(', '),set=(id,s)=>$(id).innerHTML=s;
 const tab=(heads,rows,choose=-1,kind='')=>'<table><thead><tr>'+heads.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr class="'+(kind?'pick ':'')+(choose===i?'chosen':'')+'" data-i="'+i+'">'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
 if(D.status==='rejected'){
 set('app','<section><h1>拒绝优化 · '+esc(D.error.code)+'</h1><p>'+esc(D.error.message)+'</p>'+ (D.error.diagnostics||[]).map(x=>'<p>'+esc(x.code+' · '+x.message)+'</p>').join('')+'<p>请核实工程与端口后重新计算。本次没有推荐坐标。</p></section>')
@@ -67,10 +67,10 @@ function update(){
  const out=chan.adc?' → '+pin(chan.adc):'';
  set('chain',pp.map(pin).join(' / ')+'　→　'+C.sides.map(s=>pin(s.original.probe)).join(' / ')+'　→　'+esc(C.channel)+out+'　·　'+fmt(chan.ohm*1000,3)+' mΩ　·　'+esc(D.groups[gi].label));
  Array.from($('channels').children).forEach((el,i)=>{el.classList.toggle('active',ci===i);el.onclick=()=>{ci=i;rank=0;const test=D.settings.cases_a.findIndex(a=>a[names[i]]>0&&names.every((n,k)=>i===k||a[n]===0));if(test>=0){ki=test;$('case').value=ki}update();selectLayer();fit('local')}});
- set('stats',tag('原读数 · A',fmt(b.indicated_a,6),'实际 '+fmt(b.actual_a,3)+' A')+tag(target+' · 预测 A',fmt(r.indicated_a,6),'有符号误差 '+signNum(r.error_ma)+' mA')+tag('最坏绝对误差 · mA',fmt(M.worst_ma,2),'原 '+fmt(B.worst_ma,2)+' · '+esc(O.case_labels[M.worst_case-1]))+tag('最坏误差改善 · mA',fmt(M.improvement_ma??0,2),M.improvement_pct==null?'基准为零或无方案':fmt(M.improvement_pct,2)+'% · 当前接触假设',Q?.reliable));
+ set('stats',tag('原读数 · A',fmt(b.indicated_a,6),'实际 '+fmt(b.actual_a,3)+' A')+tag(target+' · 预测 A',fmt(r.indicated_a,6),'有符号误差 '+signNum(r.error_ma)+' mA')+tag('最坏绝对误差 · mA',fmt(M.worst_ma,2),'原 '+fmt(B.worst_ma,2)+' · '+esc(O.case_labels[M.worst_case-1]))+tag('最坏误差降幅 · mA（负值为增大）',fmt(M.improvement_ma,2),M.improvement_pct==null?'基准近零或无方案':fmt(M.improvement_pct,2)+'% · 当前接触假设',Q?.reliable));
  $('action').textContent=C.action+(C.recommended?' · Top '+C.top.length:'');
  $('num').textContent=C.pairs+' 对 · '+C.reliable_pairs+' 对通过';
- set('ranking',Q?tab(['点对','最坏 mA','改善 %','移动 mm','偏移后 mA'],C.top.map((q,i)=>['<button>#'+(i+1)+'</button>',fmt(q.robust_ma,2),fmt(q.improvement_pct,2),fmt(q.total_move_mm,2),fmt(q.offset_ma,2)]),rank,'pair'):'无可比较的点对');
+ set('ranking',Q?tab(['点对','最坏 mA','降幅 %（负值为增大）','移动 mm','偏移后 mA'],C.top.map((q,i)=>['<button>#'+(i+1)+'</button>',fmt(q.robust_ma,2),fmt(q.improvement_pct,2),fmt(q.total_move_mm,2),fmt(q.offset_ma,2)]),rank,'pair'):'无可比较的点对');
  $('ranking').querySelectorAll('tr.pick').forEach(el=>el.onclick=()=>{rank=+el.dataset.i;update();selectLayer();fit('focus')});
  set('coords','<h2>'+target+' · 板坐标 mm</h2>'+C.sides.map((s,i)=>{
  let p=Q?.[sides[i]],a=s.original,t=s.terminal;
@@ -82,8 +82,8 @@ function update(){
  $('explain').textContent='当前工况两侧附加误差（mA）　IN+ '+signNum(b.extra_plus_ma)+' → '+signNum(r.extra_plus_ma)+'　　 IN− '+signNum(b.extra_minus_ma)+' → '+signNum(r.extra_minus_ma)+'。零输入仅列绝对量。';
  set('cases',tab(['工况','实际 A','理想 mV','预测 mV','原读数 A','预测 A','原偏差 mA','预测偏差 mA','预测相对 %'],M.cases.map((v,i)=>[esc(O.case_labels[i]),fmt(v.actual_a),fmt(v.ideal_raw_v*1000,5),fmt(v.measured_v*1000,5),fmt(B.cases[i].indicated_a,6),fmt(v.indicated_a,6),fmt(B.cases[i].error_ma),fmt(v.error_ma),fmt(v.relative_error_pct,4)]),ki,'case'));
  $('cases').querySelectorAll('tr.pick').forEach(el=>el.onclick=()=>{$('case').value=el.dataset.i;$('case').onchange()});
- set('sensitivity',Q?tab(['接触假设 · 最坏 mA','原始','只移正端','只移负端','双端','沿边或坐标偏移后','该假设最低','改善 %'],Q.metrics.map((v,i)=>[esc(D.groups[i].label),fmt(C.baseline[i].worst_ma),fmt(v.move_plus_only_ma),fmt(v.move_minus_only_ma),fmt(v.worst_ma),fmt(v.offset_worst_ma),fmt(C.contact_best[i].metrics[i].worst_ma),fmt(v.improvement_pct,2)]),gi):'空候选区，仅保留原位置。');
- $('certainty').textContent=Q?'±'+O.offset_mm+' mm 位置偏移。全组网格波动上界估计 '+fmt(Q.mesh_ma)+' mA，偏移后最小改善余量 '+fmt(Q.margin_ma)+' mA。'+(Q.reliable?'通过当前数值检查，实物参数待核实。':'仅列候选，不建议移动。'):'无推荐。';
+ set('sensitivity',Q?tab(['接触假设 · 最坏 mA','原始','只移正端','只移负端','双端','沿边或坐标偏移后','该假设最低','降幅 %（负值为增大）'],Q.metrics.map((v,i)=>[esc(D.groups[i].label),fmt(C.baseline[i].worst_ma),fmt(v.move_plus_only_ma),fmt(v.move_minus_only_ma),fmt(v.worst_ma),fmt(v.offset_worst_ma),fmt(C.contact_best[i].metrics[i].worst_ma),fmt(v.improvement_pct,2)]),gi):'空候选区，仅保留原位置。');
+ $('certainty').textContent=Q?'±'+O.offset_mm+' mm 位置偏移。全组末两档波动估计 '+fmt(Q.mesh_ma)+' mA，偏移后最小余量 '+fmt(Q.margin_ma)+' mA。'+(Q.reliable?'通过当前数值检查，实物参数待核实。':'仅列候选，不建议移动。'):'无推荐。';
  set('grid',tab(['接触组','背景步长 mm','顶点','节点','单元','相邻变化 %','跨三档变化 %','最大 KCL 残差','功率相对差','组合差 A'],D.groups.flatMap(g=>g.levels.map(v=>[esc(g.label),v.step_mm,(v.adaptive_vertices?'局部加密 ':'')+v.vertices,v.nodes,v.cells,fmt(v.relative_change==null?null:100*v.relative_change),fmt(v.span_change==null?null:100*v.span_change),v.max_kcl_per_a.toExponential(2),v.power_relative_error.toExponential(2),v.max_difference_a.toExponential(2)]))));
  set('method',C.sides.map((s,i)=>'<p>IN'+symbol[i]+'　'+esc(s.original.kind)+' · '+s.consistency.map(a=>esc(a.name)+'相对面积均值最大差 '+fmt(a.max_point_vs_area_ma?.[gi],5)+' mA').join('　')+'</p>').join(''));
  $('scope').textContent=D.scope;

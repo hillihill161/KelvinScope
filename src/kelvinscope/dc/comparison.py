@@ -17,7 +17,7 @@ from .network import TOL
 from .optimization import variants
 from .pickup import domains, identify, options, validate_location
 from .recalculation import solve_version
-from .revision import geometry_diff, identity, require, routes
+from .revision import TRACK, geometry_diff, identity, require, routes
 from .sampling import build, settings
 
 
@@ -74,23 +74,42 @@ def prepare(old,new,cfg,rec,*,before_proof=None,after_proof=None,mapping=None,pc
         for j,side in enumerate(("sense_plus","sense_minus")):
             require(ch["ports"][side]["id"]==paths[0][i][j]["probe"]["id"],"PORT","原始探针身份不匹配")
     diff=geometry_diff(before,after)
+    # An unchanged high-impedance trace can still respond to current-path edits.
+    # Compare routed geometry and probe identity, not the sign of the benefit.
+    modified_tracks = {
+        p["id"] for edit in diff["changes"] for p in (edit["before"], edit["after"])
+        if p and p["type"] in TRACK
+    }
+    pickup_changes = {}
+    for name, old_pair, new_pair in zip(order, *paths, strict=True):
+        pickup_changes[name] = any(
+            a["probe"]["id"] != b["probe"]["id"]
+            or a["layer"] != b["layer"]
+            or any(t["id"] in modified_tracks for side in (a, b) for t in side["tracks"])
+            for a, b in zip(old_pair, new_pair, strict=True)
+        )
     tracked={x["id"] for version in paths for pair in version for side in pair for x in side["tracks"]}
     unrelated= [p["id"] for edit in diff["changes"] for p in (edit["before"],edit["after"])
                 if p and p["type"]!="POURED" and p["id"] not in tracked|set(allowed)]
     meta={"schema": "kelvinscope.compare.1","version": __version__,"order": order,"channel": channel,
               "paths": paths,"inputs": [p,q],"config_digest": digest(cfg),"recommendation_digest": digest(rec),
               "configs": [cfg,changed],"mapping": mapping,"unrelated": sorted(set(unrelated)),"groups": [],"rows": [],
-              "track_counts": diff["track_counts"],"via_changes": diff["via_changes"]}
+              "track_counts": diff["track_counts"],"via_changes": diff["via_changes"],
+              "pickup_changes": pickup_changes}
     return (before,after),meta,diff
 
 
-def metrics(e0,ep,er,noise):
+def metrics(e0, ep, er, noise, *, zero_current=False):
+    require(all(type(v) in (float, int) and np.isfinite(v) for v in (e0, ep, er, noise))
+            and noise >= 0, "NUMERIC", "误差或网格波动数据无效")
     a,b,c=abs(e0),abs(ep),abs(er)
     d=a-c
     limit=max(1e-6,noise)
+    percent = a > 1e-6 and not zero_current
     return {"original_signed_ma": e0,"predicted_signed_ma": ep,"recalculated_signed_ma": er,
                 "E0_ma": a,"Ep_ma": b,"Er_ma": c,"predicted_gain_ma": a-b,"actual_gain_ma": d,
-                "gap_ma": c-b,"actual_gain_pct": 100*d/a if a>1e-6 else None,"mesh_ma": noise,
+                "gap_ma": c-b, "actual_gain_pct": 100*d/a if percent else None,
+                "predicted_gain_pct": 100*(a-b)/a if percent else None, "mesh_ma": noise,
                 "verdict": "改善" if d>limit else "恶化" if d < -limit else "原误差近零" if max(a,c)<=1e-6 else "网格波动内"}
 
 
@@ -321,7 +340,7 @@ def evaluate(meta,rec,folders,boards):
             require(r["label"]==name and r["config_digest"]==digest(cfg)==digest(r["settings"]) and r["board"]["uuid"]==src["pcb"],
                     "PARAMETERS","复算数据与工况不匹配")
         last=[r["levels"][-1] for r in runs]
-        stable=all(r["checks"]["stable"] for r in runs)
+        stable=all(r["checks"]["stable"] is True for r in runs)
         rows=[]
         def checks(run):
             return [{k:l.get(k) for k in ("step_mm","vertices","adaptive_vertices","span_change","nodes","cells","matrix","relative_change","barrel_change_per_a","max_kcl_per_a","power_relative_error","imbalance_per_a","max_difference_a")} for l in run["levels"]]
@@ -358,6 +377,10 @@ def evaluate(meta,rec,folders,boards):
                     predicted_cases=baseline
                 info = {
                     "name": c["name"],
+                    "pickup_changed": meta["pickup_changes"][c["name"]],
+                    "prediction_scope": ("baseline" if rc["predicted"] is None else
+                                         "candidate" if meta["pickup_changes"][c["name"]]
+                                         else "reference_only"),
                     "matrix": [last[0]["matrix"][i], predicted_response.tolist(), last[1]["matrix"][i]],
                     "gain_pct": [last[0]["gain_error_pct"][i], 100 * (predicted_response[i] - 1), last[1]["gain_error_pct"][i]],
                     "coupling": [last[0]["coupling_ma_per_a"][i],
@@ -376,7 +399,9 @@ def evaluate(meta,rec,folders,boards):
                     row=dict(group=g+1,contact=group["label"],case=j+1,label=labels[j],channel=c["name"],actual_a=currents[i],
                              original_a=x["indicated_a"],predicted_a=currents[i]+theory/1000,recalculated_a=y["indicated_a"],
                              old_field_at_actual_ma=probe_error(projected),new_field_at_actual_ma=probe_error(newpoint),
-                             stable=stable,**metrics(x["error_ma"],theory,y["error_ma"],noise))
+                             pickup_changed=info["pickup_changed"],prediction_scope=info["prediction_scope"],
+                             stable=stable,**metrics(x["error_ma"], theory, y["error_ma"], noise,
+                                                    zero_current=currents[i] == 0))
                     if not stable:row["verdict"]="未收敛"
                     subset.append(row)
                 info.update(maxima=maxima(subset),max_noise_ma=max(x["mesh_ma"] for x in subset))

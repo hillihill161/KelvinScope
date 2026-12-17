@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "README.md",
+    "CHANGELOG.md",
     "pyproject.toml",
     ".gitignore",
     "requirements-win-amd64-cp314.lock",

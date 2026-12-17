@@ -95,13 +95,15 @@ def test_cleanup_error_preserves_body_exception(tmp_path):
 
 
 def test_cleanup_rechecks_content_after_locked_attempt(tmp_path, monkeypatch):
-    folder = tmp_path / "kelvinscope-retry"
+    monkeypatch.setattr(tempfiles.tempfile, "tempdir", str(tmp_path))
+    folder = tmp_path / "kelvinscope-retry123"
     folder.mkdir()
     source = folder / "source.eprj2"
     source.write_bytes(b"design")
     receipt = {
         "schema": "kelvinscope.temp.1",
         "directory": str(folder.resolve()),
+        "source_name": "test.eprj2",
         "source_sha256": hashlib.sha256(b"design").hexdigest(),
     }
     (folder / tempfiles.RECEIPT).write_text(json.dumps(receipt), "utf8")
@@ -135,3 +137,97 @@ def test_cleanup_refuses_reparse_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "lstat", reparse)
     with pytest.raises(ValueError, match="不是 KelvinScope"):
         tempfiles.validate(folder)
+
+
+@pytest.mark.parametrize("fault", ["edit", "wal", "hardlink", "missing"])
+def test_recovery_never_adopts_changed_database(tmp_path, monkeypatch, fault):
+    monkeypatch.setattr(tempfiles.tempfile, "tempdir", str(tmp_path))
+    src = tmp_path / "original.eprj2"
+    src.write_bytes(b"original")
+    with (
+        pytest.warns(RuntimeWarning, match="清理失败"),
+        tempfiles.temporary_copy(src, hashlib.sha256(b"original").hexdigest()) as copy,
+    ):
+        (copy.parent / "unknown").touch()
+    (copy.parent / "unknown").unlink()
+    if fault == "edit":
+        copy.write_bytes(b"changed")
+    elif fault == "wal":
+        (copy.parent / "source.eprj2-wal").write_bytes(b"wal")
+    elif fault == "hardlink":
+        copy.unlink()
+        copy.hardlink_to(src)
+    else:
+        copy.unlink()
+    assert main(["cleanup-temp", str(copy.parent)]) == 2
+    assert (copy.parent / tempfiles.RECEIPT).exists()
+    assert copy.exists() == (fault != "missing")
+    assert src.read_bytes() == b"original"
+
+
+def test_retry_does_not_rebaseline_after_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfiles.tempfile, "tempdir", str(tmp_path))
+    src = tmp_path / "entry.eprj2"
+    src.write_bytes(b"original")
+    def locked(p):
+        p.write_bytes(b"new content")
+        raise PermissionError("simulated lock")
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", locked)
+        with (
+            pytest.warns(RuntimeWarning, match="摘要已变化"),
+            tempfiles.temporary_copy(src, hashlib.sha256(b"original").hexdigest()) as copy,
+        ):
+            copy.write_bytes(b"post-editor")
+    assert main(["cleanup-temp", str(copy.parent)]) == 2
+    assert copy.read_bytes() == b"new content"
+    copy.write_bytes(b"post-editor")
+    assert main(["cleanup-temp", str(copy.parent)]) == 0
+
+
+def test_receipt_cannot_authorize_a_non_temp_directory(tmp_path):
+    folder = tmp_path / "kelvinscope-12345678"
+    folder.mkdir()
+    source = folder / "source.eprj2"
+    source.write_bytes(b"keep")
+    (folder / tempfiles.RECEIPT).write_text(json.dumps({
+        "schema": "kelvinscope.temp.1", "directory": str(folder.resolve()),
+        "source_name": "project.eprj2", "source_sha256": hashlib.sha256(b"keep").hexdigest(),
+    }), "utf8")
+    assert main(["cleanup-temp", str(folder)]) == 2
+    assert source.read_bytes() == b"keep"
+
+
+def test_replaced_copy_with_same_content_is_not_owned(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfiles.tempfile, "tempdir", str(tmp_path))
+    source = tmp_path / "db.eprj2"
+    source.write_bytes(b"db")
+    replacement = tmp_path / "unrelated"
+    replacement.write_bytes(source.read_bytes())
+    with (
+        pytest.warns(RuntimeWarning, match="已被替换"),
+        tempfiles.temporary_copy(source, hashlib.sha256(b"db").hexdigest()) as copy,
+    ):
+        replacement.replace(copy)
+    assert main(["cleanup-temp", str(copy.parent)]) == 2
+    assert copy.read_bytes() == source.read_bytes()
+
+
+def test_transient_lock_releases_without_forcing_process(tmp_path, monkeypatch):
+    source = tmp_path / "db.eprj2"
+    source.write_bytes(b"db")
+    unlink = Path.unlink
+    calls = []
+
+    def transient(path):
+        if path.name == "source.eprj2":
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError("delayed release")
+        return unlink(path)
+
+    monkeypatch.setattr(Path, "unlink", transient)
+    with tempfiles.temporary_copy(source, hashlib.sha256(b"db").hexdigest()) as copy:
+        copy.write_bytes(b"changed by the test editor")
+    assert len(calls) == 2
+    assert not copy.parent.exists() and source.read_bytes() == b"db"

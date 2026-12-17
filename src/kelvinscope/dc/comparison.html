@@ -20,18 +20,18 @@ canvas{display:block;background:#07111c;width:100%;height:clamp(270px,38vh,520px
 <div class="scroll"><table id="positions"></table></div>
 <p class="muted" id="copper"></p>
 <div class="split"><section><h2>响应矩阵与增益</h2><div class="scroll"><table id="matrix"></table></div></section><section><h2>网格与守恒</h2><div class="scroll"><table id="checks"></table></div></section></div>
-<h2>同一接触假设 · 工况明细（mA）</h2><p class="muted">下表保留符号。改善量比较绝对值。点击行定位线路，网格波动取两版末两档变化绝对值之和。</p>
+<h2>同一接触假设 · 工况明细（mA）</h2><p class="muted">下表保留符号。E0、Ep、Er 分别为原板、预测、复算的绝对误差。降幅为正表示误差减小，为负表示增大。实际电流为零或 E0 ≤ 10⁻⁶ mA 时不列逐工况百分比。点击行定位线路，网格波动取两版末两档变化绝对值之和。</p>
 <div class="scroll"><table id="errors"></table></div>
 <h2>接触敏感性 · 各组最大绝对误差（mA）</h2>
 <div class="scroll"><table id="contacts"></table></div>
 <h2>验证范围</h2><div class="box" id="note"></div>
-<details><summary>场图、误差分解及证据说明</summary>电位按各独立回路的参考端定义。显示场按三角形重心分入 0.2 mm 网格，电位和密度向量按面积平均，密度先进行矢量叠加。伴随贡献保留符号，按格求和，仅显示所在层的薄片项。稀疏区的格子可能跨越真实边界。探针读数由完整网格的有效焊盘面积积分得到。表中“旧场落点”和“新场落点”是两次网格对实现位置的点插值，用于解释差异，点不在原导电区时留空。预测列始终显示阶段 04 首选，未改的通道也保留该列作对照。<br><a href="diagnostics.json">诊断、输入摘要与复验</a></details>
+<details><summary>场图、误差分解及证据说明</summary>电位按各独立回路的参考端定义。显示场按三角形重心分入 0.2 mm 网格，电位和密度向量按面积平均，密度先进行矢量叠加。伴随贡献保留符号，按格求和，仅显示所在层的薄片项。稀疏区的格子可能跨越真实边界。探针读数由完整网格的有效焊盘面积积分得到。表中“旧场落点”和“新场落点”是两次网格对实现位置的点插值，用于解释差异，点不在原导电区时留空。预测列采用高阻取样模型。未改取样路径的通道只作对照，未推荐时用原位置基线。改线与候选点的差异见落点表。<br><a href="diagnostics.json">诊断、输入摘要与复验</a></details>
 </main>
 <script type="application/json" id="payload">COMPARE_DATA</script>
 <script>
 "use strict";
 const [d,z]=JSON.parse(document.querySelector('#payload').textContent), $=id=>document.getElementById(id),opt=d.configs[0].optimization,
-fmt=(x,n=3)=>x==null?'—':(+x).toFixed(n),esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
+fmt=(x,n=3)=>!Number.isFinite(x)?'—':x!==0&&Math.abs(x)<.5*10**(-n)?x.toExponential(2):x.toFixed(n),esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
 choose=(id,arr)=>arr.forEach((x,i)=>$(id).add(new Option(x,i))),v=id=>+$(id).value,
 pair=(i)=>d.paths[i][v('chan')], canv=[...document.querySelectorAll('canvas')],ctx=canv.map(c=>c.getContext('2d')),
 group=()=>d.groups[v('contact')],ng=()=>d.order[v('chan')],amps=()=>d.order.map(n=>d.configs[0].cases_a[v('cases')][n]),
@@ -43,17 +43,25 @@ if(d.channel){$('chan').value=d.order.indexOf(d.channel);$('chan').disabled=true
 function refresh(){
  let i=v('chan'),j=v('cases'),g=group(),a=current(),r=a[j],o=pair(0),p=pair(1),l=z.layers[v('layer')],info=g.channels[i];
  $('amps').textContent=amps().map((x,k)=>d.order[k]+' '+fmt(x,2)+' A').join('　');
- $('cards').innerHTML=[['原板绝对误差',r.E0_ma],['高阻探针预测',r.Ep_ma],['改板复算',r.Er_ma],['复算改善',r.actual_gain_pct]].map(([k,x],t)=>'<div class="card">'+k+'<b class="'+(t>1?(r.actual_gain_ma>=0?'good':'warn'):'')+'">'+fmt(x,t===3?2:3)+(x==null?'':t===3?' %':' mA')+'</b></div>').join('');
- $('text').textContent=r.verdict+'　预测减少 '+fmt(r.predicted_gain_ma)+' mA，复算减少 '+fmt(r.actual_gain_ma)+' mA，复算绝对误差比预测高 '+fmt(r.gap_ma)+' mA。';
+ const valid=[r.E0_ma,r.Ep_ma,r.Er_ma,r.actual_gain_ma,r.predicted_gain_ma,r.gap_ma,r.mesh_ma].every(Number.isFinite);
+ const stable=valid&&g.stable===true&&r.stable===true;
+ const scope=r.prediction_scope==='baseline'?'无推荐，预测沿用原位置基线。':r.prediction_scope==='reference_only'?'取样路径未改，预测仅供对照，不能计为已实现收益。':'预测基于原板候选点，实际落点见下表。';
+ const move=x=>!Number.isFinite(x)?'数据缺失':x===0?'不变':(x>0?'减少 ':'增加 ')+fmt(Math.abs(x))+' mA';
+ const gap=x=>!Number.isFinite(x)?'差值不可用':x===0?'与预测相同':'比预测'+(x>0?'高 ':'低 ')+fmt(Math.abs(x))+' mA';
+ const state=!valid?'数据无效':!stable?'未收敛，仅供复核':r.verdict;
+ const color=!stable||r.verdict==='恶化'?'warn':r.verdict==='改善'?'good':'';
+ $('cards').innerHTML=[['原板绝对误差',r.E0_ma],[r.prediction_scope==='candidate'?'高阻探针预测':'预测对照',r.Ep_ma],['改板复算',r.Er_ma],['复算降幅（有符号）',valid?r.actual_gain_pct:null]].map(([k,x],t)=>'<div class="card">'+k+'<b class="'+(t>1||!stable?color:'')+'">'+fmt(x,t===3?2:3)+(Number.isFinite(x)?t===3?' %':' mA':'')+'</b></div>').join('');
+ $('text').className=color;
+ $('text').textContent=state+'　'+scope+(valid?' 预测绝对误差'+move(r.predicted_gain_ma)+'，复算绝对误差'+move(r.actual_gain_ma)+'，'+gap(r.gap_ma)+'。':'');
  let outcomes=d.groups.map(t=>t.channels[i]).map(c=>c.maxima.E0_ma.ma-c.maxima.Er_ma.ma-c.max_noise_ma);
- $('decision').textContent=(d.review.length?'需复核 · '+d.review.join('，'):outcomes.every(x=>x>1e-6)?'建议保留试验版本，各组最坏误差改善均超过末两档波动。':outcomes.some(x=>x< -1e-6)&&d.groups.some(t=>t.channels[i].maxima.Er_ma.ma>t.channels[i].maxima.E0_ma.ma+1e-6)?'存在最坏误差增大的假设，需复查。':'该通道未在全部假设下证实改善。')+'　以缩短共用载流段为目标，仅为数值复算。';
+ $('decision').textContent=(!valid?'数据无效，无法判断。':!stable?'未收敛，请复核网格。':d.review.length?'需复核 · '+d.review.join('，'):!r.pickup_changed?'该通道取样路径未改，复算差异可能来自其他铜形变化。':outcomes.every(x=>x>1e-6)?'建议保留试验版本，各组最坏误差改善均超过末两档波动。':outcomes.some(x=>x< -1e-6)&&d.groups.some(t=>t.channels[i].maxima.Er_ma.ma>t.channels[i].maxima.E0_ma.ma+1e-6)?'存在最坏误差增大的假设，需复查。':'该通道未在全部假设下证实改善。')+'　以缩短共用载流段为目标，仅为数值复算。';
  tab('positions',['极性 / 网络','原位置 mm','推荐 mm','实际 mm','落点差 μm','长度变化 mm','异网间距 mm','判据'],p.map((q,k)=>[(k?'− ':'+ ')+q.net,xy(o[k].xy_mm),xy(q.target_mm),xy(q.xy_mm),fmt(1000*q.distance_mm,4),fmt(q.length_mm-o[k].length_mm),fmt(q.min_other_net_mm),q.kind]));
  $('copper').textContent='全板新增 '+(d.track_counts.added||0)+' 段，删除 '+(d.track_counts.deleted||0)+' 段，原 ID 修改 '+(d.track_counts.modified||0)+' 段。当前层实铜 +'+fmt(l.copper_added_mm2,6)+' / −'+fmt(l.copper_removed_mm2,6)+' mm²，覆铜 +'+fmt(l.pour_added_mm2,6)+' / −'+fmt(l.pour_removed_mm2,6)+' mm²，铜岛 '+l.before+' → '+l.after+'。';
  tab('matrix',['读出 / 版本',...d.order.map(n=>n+' 激励'), '增益偏差 %','耦合 mA/A'],g.channels.flatMap(c=>c.matrix.map((m,k)=>[c.name+' '+['原板','预测','复算'][k],...m.map(x=>fmt(x,7)),fmt(c.gain_pct[k],5),c.coupling[k].map(x=>fmt(x,5)).join(' / ')])));
- tab('checks',['版本 / 背景步长 mm','顶点','单元','相邻变化 %','跨三档变化 %','KCL / A·A⁻¹','功率相对差'],g.levels.flatMap((ls,k)=>ls.map(x=>[(k?'改 ':'原 ')+x.step_mm,(x.adaptive_vertices?'局部加密 ':'')+x.vertices,x.cells,x.relative_change==null?'—':fmt(100*x.relative_change,4),x.span_change==null?'—':fmt(100*x.span_change,4),x.max_kcl_per_a.toExponential(2),x.power_relative_error.toExponential(2)])));
- tab('errors',['工况','实际 A','原始','预测','旧场落点','新场落点','复算','减少','改善 %','网格波动','判定'],a.map(x=>[x.label,...['actual_a','original_signed_ma','predicted_signed_ma','old_field_at_actual_ma','new_field_at_actual_ma','recalculated_signed_ma','actual_gain_ma','actual_gain_pct','mesh_ma'].map(k=>fmt(x[k])),x.verdict]),j,k=>{$('cases').value=k;focusArea();refresh();$('views').scrollIntoView({block:'center'})});
- tab('contacts',['接触组','原始 / 工况','预测 / 工况','复算 / 工况','改善 %','收敛'],d.groups.map(t=>{let m=t.channels[i].maxima;return [t.label,...[m.E0_ma,m.Ep_ma,m.Er_ma].map(x=>fmt(x.ma)+' / #'+x.case),m.E0_ma.ma>1e-6?fmt(100*(1-m.Er_ma.ma/m.E0_ma.ma)):'—',t.stable?'通过':'复核']}),v('contact'),k=>{$('contact').value=k;refresh()});
- $('note').textContent=d.inputs.map((q,k)=>(k?'改板':'原板')+' · '+(q.pour_proof?'同版重铺、DRC 与制造层复验完成':'无覆铜复验凭据，DRC '+(d.editor_drc?.[k]===true?'通过':'未提供'))+' · 物理解析无阻断 · '+z.counts[k].pads+' 个焊盘').join('　')+'。'+(d.audit_note||'')+' 此处未涉及实板测量。';
+ tab('checks',['版本 / 背景步长 mm','顶点','单元','相邻变化 %','跨三档变化 %','KCL / A·A⁻¹','功率相对差'],g.levels.flatMap((ls,k)=>ls.map(x=>[(k?'改 ':'原 ')+x.step_mm,(x.adaptive_vertices?'局部加密 ':'')+x.vertices,x.cells,x.relative_change==null?'—':fmt(100*x.relative_change,4),x.span_change==null?'—':fmt(100*x.span_change,4),x.max_kcl_per_a?.toExponential(2)??'—',x.power_relative_error?.toExponential(2)??'—'])));
+ tab('errors',['工况','实际 A','原始','预测','旧场落点','新场落点','复算','E0−Ep','E0−Er','Er−Ep','复算降幅 %','网格波动','判定'],a.map(x=>[x.label,...['actual_a','original_signed_ma','predicted_signed_ma','old_field_at_actual_ma','new_field_at_actual_ma','recalculated_signed_ma','predicted_gain_ma','actual_gain_ma','gap_ma','actual_gain_pct','mesh_ma'].map(k=>fmt(x[k])),x.verdict]),j,k=>{$('cases').value=k;focusArea();refresh();$('views').scrollIntoView({block:'center'})});
+ tab('contacts',['接触组','原始 / 工况','预测 / 工况','复算 / 工况','最坏误差降幅 %','收敛'],d.groups.map(t=>{let m=t.channels[i].maxima;return [t.label,...[m.E0_ma,m.Ep_ma,m.Er_ma].map(x=>fmt(x.ma)+' / #'+x.case),m.E0_ma.ma>1e-6?fmt(100*(1-m.Er_ma.ma/m.E0_ma.ma)):'—',t.stable===true?'通过':t.stable===false?'未收敛':'未核验']}),v('contact'),k=>{$('contact').value=k;refresh()});
+ $('note').textContent=d.inputs.map((q,k)=>(k?'改板':'原板')+' · '+((q.pour_proof?'有同版覆铜复验凭据':'无覆铜复验凭据')+'，本次 DRC '+(d.editor_drc?.[k]===true?'通过':d.editor_drc?.[k]===false?'未通过':'未提供'))+' · 物理解析无阻断 · '+z.counts[k].pads+' 个焊盘').join('　')+'。'+(d.audit_note||'')+' 此处未涉及实板测量。';
  render()
 }
 let X=0,Y=0,span=1,drag=null,fields=[null,null],reading=-1,fieldErrors=[null,null],fieldRequest=0;

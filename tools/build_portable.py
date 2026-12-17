@@ -3,10 +3,12 @@
 import argparse
 import hashlib
 import json
+import tomllib
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]["version"]
 CACHE = ROOT / ".work/foc-kit"
 PREFIX = "KelvinScope-demo-win64-cp314/"
 RUNTIME = {
@@ -28,7 +30,7 @@ ALLOW = (
     "scipy-1.18.1.dist-info",
     "shapely-2.2.0.dist-info",
     "kelvinscope",
-    "kelvinscope-0.6.0.dist-info",
+    f"kelvinscope-{VERSION}.dist-info",
 )
 
 
@@ -61,7 +63,7 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
     if project_wheel is None:
         raise ValueError("需要显式提供本轮构建的项目 wheel")
     project_wheel = Path(project_wheel).resolve()
-    if project_wheel.name != "kelvinscope-0.6.0-py3-none-any.whl":
+    if project_wheel.name != f"kelvinscope-{VERSION}-py3-none-any.whl":
         raise ValueError("项目 wheel 身份不符")
     if target.exists():
         raise FileExistsError(target)
@@ -112,7 +114,7 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
                 if not info.is_dir():
                     if info.filename.split("/", 1)[0] not in (
                         "kelvinscope",
-                        "kelvinscope-0.6.0.dist-info",
+                        f"kelvinscope-{VERSION}.dist-info",
                     ):
                         raise ValueError(f"项目 wheel 包含非白名单文件 {info.filename}")
                     add_file(out, manifest, "app/" + info.filename, wheel.read(info))
@@ -138,7 +140,7 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
             "RUN-DEMO.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --demo --open\r\nif errorlevel 1 pause\r\n',
             "RUN-CLI.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" %*\r\n',
             "SELF-TEST.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --self-test\r\n',
-            "README.txt": "解压到可写目录后，双击 RUN-DEMO.cmd。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。项目公开许可尚待确认，本地包不应外发。\r\n",
+            "README.txt": f"KelvinScope {VERSION} · 解压到可写目录后，双击 RUN-DEMO.cmd。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。项目公开许可尚待确认，本地包不应外发。\r\n",
         }.items():
             add_file(out, manifest, filename, text.encode("utf8"))
         out.writestr(

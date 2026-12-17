@@ -351,6 +351,25 @@ def old_head():
     return head().replace("4.1.126", "3.2.91")
 
 
+@pytest.mark.parametrize("version", ["3.2.91", "3.2.121", "4.1.126"])
+def test_converted_pad_units_are_bound_to_verified_revision(factory, version):
+    rounded = pad("land", defaultPad={"padType": "RECT", "width": 20,
+                                      "height": 36, "radius": 50})
+    drill = pad("hole", x=100, n="", layer=12, plated=True,
+                padOffsetX=0, padOffsetY=0,
+                hole={"holeType": "ROUND", "width": 10, "height": 10},
+                defaultPad={"padType": "ELLIPSE", "width": 10, "height": 10})
+    b = analyze(factory([head().replace("4.1.126", version), rounded, drill]))["pcbs"][0]
+    if version == "3.2.91":
+        assert len(b["pads"]) == 2 and len(b["cuts"]) == 1
+        assert b["pads"][1]["drill_only"]
+        land, = [p for p in b["primitives"] if p["type"] == "PAD"]
+        assert land["geometry"].area / MIL**2 == pytest.approx(720 - (4 - 3.14159265)*25, abs=.02)
+        assert "legacy_cam" not in b
+    else:
+        assert b["blocked"] and not b["pads"]
+
+
 def test_relative_pad_radius_keeps_modern_units():
     spec = {"padType": "RECT", "width": 20, "height": 36, "radius": 9}
     original = pad_shape(spec, relative_radius=True)

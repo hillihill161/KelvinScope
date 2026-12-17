@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,23 @@ from tools.make_revision_example import build
 from tools.public_demo import run
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_release_version_matches_build_and_cli(capsys):
+    from kelvinscope import __version__
+    from kelvinscope.cli import main
+    from tools.build_portable import VERSION
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]
+    assert VERSION == project["version"] == __version__
+    assert __version__ in (ROOT / "CHANGELOG.md").read_text("utf8")
+    assert f"kelvinscope-{VERSION}-py3-none-any.whl" in (
+        ROOT / ".github/workflows/ci.yml"
+    ).read_text("utf8")
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.strip().endswith(__version__)
 
 
 def test_public_revision_demo(tmp_path):

@@ -188,6 +188,52 @@ def check(output_root, examples, channel="msedge"):
         page.select_option("#field", "1")
         page.wait_for_selector("#scale i")
         record({"test": "offline-file", "recovered": True})
+        page.select_option("#cases", "1")
+        assert page.evaluate("current()[1].actual_a") != 0
+        # Presentation-only fixtures. Do not change the original demo or use
+        # injected values as evidence for a numerical result.
+        from kelvinscope.dc.comparison import metrics
+
+        for name, ep, er, expected in (
+            ("gap-negative", 80.05, 15, "比预测低 65.050 mA"),
+            ("gap-positive", 15, 80.05, "比预测高 65.050 mA"),
+            ("gap-zero", 15, 15, "与预测相同"),
+            ("unchanged", 15, 20, "取样路径未改"),
+            ("review", 15, 10, "未收敛"),
+            ("missing-result", 15, 10, "数据无效"),
+        ):
+            values = metrics(20, ep, er, 0.001)
+            values["stable"] = name != "review"
+            values["pickup_changed"] = name != "unchanged"
+            values["prediction_scope"] = "candidate" if values["pickup_changed"] else "reference_only"
+            if name == "missing-result":
+                values["Er_ma"] = None
+            if not values["stable"]:
+                values["verdict"] = "未收敛"
+            page.evaluate("""v => {
+                document.querySelector('#name').textContent='显示测试 · 人工构造的误差数据';
+                const r=current()[Number(document.querySelector('#cases').value)];
+                Object.assign(r,v);
+                group().stable=v.stable;
+                const channel=group().channels[Number(document.querySelector('#chan').value)];
+                for (const key of ['E0_ma','Ep_ma','Er_ma']) {
+                    channel.maxima[key]={ma:r[key],case:r.case};
+                }
+                channel.max_noise_ma=r.mesh_ma;
+                refresh();
+            }""", values)
+            text = page.inner_text("#text")
+            assert expected in text and "高 -" not in text and "减少 -" not in text, text
+            assert "NaN" not in page.inner_text("#cards")
+            if name == "gap-positive":
+                assert "恶化" in text and "复算绝对误差增加" in text
+            if name == "missing-result":
+                assert "—" in page.inner_text("#cards")
+            if name == "review":
+                assert not page.locator("#cards .good").count()
+            page.screenshot(path=str(out / (name + ".png")),
+                            clip={"x": 0, "y": 0, "width": 1280, "height": 350})
+            record({"test": name, "text": text, "synthetic": True})
         browser.close()
     return out
 

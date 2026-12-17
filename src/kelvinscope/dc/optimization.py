@@ -218,7 +218,7 @@ def improvement(before, after):
     change = before - after
     return {
         "improvement_ma": change,
-        "improvement_pct": 100 * change / before if before else None,
+        "improvement_pct": 100 * change / before if before > 1e-6 else None,
     }
 
 

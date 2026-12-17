@@ -367,7 +367,10 @@ def solve_differential(board, cfg, *, capture=None):
                 if target is None:
                     mesh = mesh_contacts(m, cfg, h, m.electrodes)
                 else:
-                    mesh, passes = refine_to(m, cfg, mesh, h, target, refinement_fields)
+                    mesh, passes = refine_to(
+                        m, cfg, mesh, h, target, refinement_fields,
+                        prior_passes=sum(r.get("refinement_passes", 0) for r in levels),
+                    )
                 row, field = responses(
                     m, cfg, mesh, h,
                     final=capture is None and index == len(schedule) - 1,

@@ -82,7 +82,19 @@ def indicators(p, model, fields):
     return edges, ids, score
 
 
-def refine_to(model, cfg, mesh, h, target, solve_fields):
+def pass_budget(count, remaining, available, iteration):
+    """Grow the marked set as singular regions become resolved.
+
+    Midpoint subdivision can only halve an edge once per solve. Spending the
+    entire allowance in a few large batches under-resolves contact corners,
+    especially for a dense seed. Recompute the dual weights after small early
+    splits, then double the cap up to the normal bulk limit.
+    """
+    cap = min(14_000, 2_048 << min(iteration, 3))
+    return min(remaining, cap, max(1, count // 3), available)
+
+
+def refine_to(model, cfg, mesh, h, target, solve_fields, *, prior_passes=0):
     """Rebind electrodes, wall rims and probes after every conforming subdivision."""
     count = sum(len(p.xy) for p in mesh[0])
     if count >= target:
@@ -94,7 +106,7 @@ def refine_to(model, cfg, mesh, h, target, solve_fields):
         patches = mesh[0]
         parts = [indicators(p, model, fields) for p in patches]
         scores = np.concatenate([s for _, _, s in parts])
-        budget = min(target - count, 14000, max(1, count // 3), np.count_nonzero(scores))
+        budget = pass_budget(count, target - count, np.count_nonzero(scores), prior_passes + passes)
         if not budget or passes >= 48:
             raise DCError("MESH_REVIEW", "可细分的有效边不足，无法达到目标",
                           vertices=count, target_vertices=target)

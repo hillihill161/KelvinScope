@@ -67,6 +67,8 @@ def test_identity_on_disk(job,tmp_path):
     assert rc==0
     assert not read(out/"geometry_diff.json")["changes"]
     assert all(r["actual_gain_ma"]==0 for r in read(out/"comparison.json")["rows"])
+    for row in read(out/"comparison.json")["rows"]:
+        assert not row["pickup_changed"] and row["prediction_scope"] == "reference_only"
 
 
 def test_trace_edit_and_exports(job,tmp_path,factory):
@@ -79,6 +81,8 @@ def test_trace_edit_and_exports(job,tmp_path,factory):
     assert rc==0 and hashes()==original
     d=read(out/"comparison.json")
     assert d["track_counts"]=={"modified":1}
+    assert d["pickup_changes"] == {"X": True}
+    assert all(r["prediction_scope"] == "candidate" for r in d["rows"])
     assert d["paths"][1][0][1]["distance_mm"]>0
     assert d["rows"][1]["actual_gain_ma"]>0
     assert d["rows"][2]["recalculated_signed_ma"]==pytest.approx(-d["rows"][1]["recalculated_signed_ma"])
@@ -87,8 +91,12 @@ def test_trace_edit_and_exports(job,tmp_path,factory):
     assert json.loads(text.split('id="payload">')[1].split("</script>")[0])[0]==d
     with (out/"comparison.csv").open(encoding="utf-8-sig") as f:
         for r,c in zip(d["rows"],csv.DictReader(f),strict=True):
-            for k in ("E0_ma","Ep_ma","Er_ma","actual_gain_ma","gap_ma"):
+            assert r["prediction_scope"] == c["prediction_scope"]
+            assert str(r["stable"]) == c["stable"]
+            for k in ("E0_ma","Ep_ma","Er_ma","actual_gain_ma","gap_ma","predicted_gain_ma"):
                 assert r[k]==float(c[k])
+            for key in ("predicted_gain_pct", "actual_gain_pct"):
+                assert r[key] == (float(c[key]) if c[key] else None)
 
 
 def test_worse_on_disk(job,factory,tmp_path):
@@ -247,6 +255,24 @@ def test_metrics(a,p,r,noise,status):
     v=metrics(a,p,r,noise)
     assert v["verdict"]==status and v["gap_ma"]==abs(r)-abs(p)
     assert v["actual_gain_ma"]==abs(a)-abs(r)
+
+
+@pytest.mark.parametrize("bad", [None, False, float("nan"), float("inf"), "0"])
+def test_metrics_reject_missing_or_invalid_values(bad):
+    with pytest.raises(DCError, match="NUMERIC"):
+        metrics(1, bad, 0, 0)
+
+
+def test_gain_direction_and_near_zero():
+    from kelvinscope.dc.optimization import improvement
+
+    r = metrics(-10, -80.05, 15, 0)
+    assert r["gap_ma"] == pytest.approx(-65.05)
+    assert r["predicted_gain_pct"] == pytest.approx(-700.5)
+    assert r["actual_gain_pct"] == -50 and r["verdict"] == "恶化"
+    for r in (metrics(1e-7, 1, 2, 0), metrics(20, 10, 2, 0, zero_current=True)):
+        assert r["predicted_gain_pct"] is r["actual_gain_pct"] is None
+    assert improvement(1e-7, 1)["improvement_pct"] is None
 
 
 def test_original_triangle_only():
