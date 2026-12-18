@@ -495,7 +495,7 @@ def test_large_board_auto_serial_downgrade(tmp_path, monkeypatch):
         "--workers",
         "2",
         "--large-pcb-records",
-        "50",
+        "500",
         folder="downgrade",
     )
     by_id = {r["sample_id"]: r for r in data["samples"]}
@@ -576,7 +576,7 @@ def test_large_board_auto_serial_downgrade(tmp_path, monkeypatch):
             timeout=60,
             max_memory_mib=None,
             large_pcb_mib=20.0,
-            large_pcb_records=50,
+            large_pcb_records=500,
             resume=False,
             cancel_file=None,
             evidence=None,

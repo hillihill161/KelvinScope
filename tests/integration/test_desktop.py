@@ -526,3 +526,22 @@ def test_switch_default_contact_without_explicit_state(window):
     window.switch_values()
     assert window.canvas.ch == 1 and "solve" in window.results
     assert not window.state.get("changed")
+
+
+def test_same_bounds_board_switch_clears_stale_layer_cache(window):
+    w = window
+    w.open_path(REV / "before")
+    done(w)
+    wait_for(lambda: not w.canvas.loading)
+    w.canvas.grab()
+    before_img = w.canvas.cache[1][2].copy()
+    assert before_img.constBits().tobytes().count(0) < before_img.sizeInBytes()
+
+    w.open_path(REV / "after")
+    w.canvas.grab()  # paint during/before geometry_loaded must not cache empty layer
+    done(w)
+    wait_for(lambda: not w.canvas.loading)
+    w.canvas.grab()
+    after_img = w.canvas.cache[1][2].copy()
+    assert after_img.constBits().tobytes().count(0) < after_img.sizeInBytes()
+    assert after_img != before_img

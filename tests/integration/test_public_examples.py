@@ -1,6 +1,7 @@
 """Public regression cases shipped with the repository."""
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -108,3 +109,114 @@ def test_public_optimize_compare_roundtrip(tmp_path):
     )
     result = json.loads((compared / "comparison.json").read_text("utf8"))
     assert result["stable"] and result["rows"]
+
+
+def test_public_example_eprj3_client_completeness():
+    """确保公开示例中的 .eprj3 均满足嘉立创 EDA 4.1.126 可直接打开显示的完整结构。"""
+    hex16 = re.compile(r"^[0-9a-f]{16}$")
+    entries = sorted((ROOT / "examples").rglob("*.eprj3"))
+    assert len(entries) >= 4
+    pad_required = {
+        "groupId",
+        "locked",
+        "zIndex",
+        "specialPad",
+        "padOffsetX",
+        "padOffsetY",
+        "relativeAngle",
+        "padType",
+        "topSolderExpansion",
+        "bottomSolderExpansion",
+        "topPasteExpansion",
+        "bottomPasteExpansion",
+        "connectMode",
+        "spokeSpace",
+        "spokeWidth",
+        "spokeAngle",
+        "padLen",
+    }
+    fill_required = {"groupId", "locked", "zIndex", "width", "fillStyle", "path"}
+    line_required = {"groupId", "locked", "zIndex", "startX", "startY", "endX", "endY", "width"}
+
+    for entry in entries:
+        proj_dir = entry.parent
+        manifest = json.loads(entry.read_text("utf8"))
+        assert manifest.get("format") == "folder", entry
+        profile = manifest.get("profile") or {}
+        boards = profile.get("boards") or {}
+        schematics = profile.get("schematics") or {}
+        sheets = profile.get("sheets") or {}
+        pcbs = profile.get("pcbs") or {}
+        assert boards and schematics and sheets and pcbs, f"{entry} 缺少板/原理图/图页/PCB 清单"
+
+        for sch_uuid, sch in schematics.items():
+            assert hex16.match(sch_uuid), f"{entry} 非 16 位 hex 原理图 UUID: {sch_uuid}"
+            sch_name = sch.get("name")
+            assert sch_name and (proj_dir / "sch" / sch_name / f"{sch_name}.ecfg").is_file()
+        for sheet_uuid, sheet in sheets.items():
+            assert hex16.match(sheet_uuid), f"{entry} 非 16 位 hex 图页 UUID: {sheet_uuid}"
+            sch = schematics[sheet["schematic_uuid"]]
+            assert (proj_dir / "sch" / sch["name"] / f"{sheet['title']}.esch2").is_file()
+
+        assert any(p.get("board") in boards for p in pcbs.values()), f"{entry} 无绑定到 Board 的 PCB"
+        for pcb_uuid, pcb in pcbs.items():
+            assert hex16.match(pcb_uuid), f"{entry} 非 16 位 hex PCB UUID: {pcb_uuid}"
+            assert pcb.get("uuid") == pcb_uuid, f"{entry} PCB uuid 不一致"
+            title = pcb.get("title")
+            assert title, f"{entry} PCB 缺少 title"
+            epcb = proj_dir / "pcb" / f"{title}.epcb2"
+            assert epcb.is_file(), f"{entry} 缺少对应文件 {epcb}"
+
+            lines = [line for line in epcb.read_text("utf8").splitlines() if line.strip()]
+            assert lines, f"{epcb} 为空"
+            # 解析并校验每个记录行（不依赖结尾多余分隔符）
+            records = []
+            for idx, line in enumerate(lines, start=1):
+                raw = line.removesuffix("|")
+                assert "||" in raw, f"{epcb}:{idx} 缺少记录分隔符 ||"
+                head_s, body_s = raw.split("||", 1)
+                head = json.loads(head_s)
+                body = json.loads(body_s) if body_s else {}
+                records.append((head, body))
+
+            doc_head, doc_body = records[0]
+            assert doc_head.get("type") == "DOCHEAD" and doc_body.get("docType") == "PCB"
+            assert doc_body.get("uuid") == pcb_uuid
+            assert hex16.match(str(doc_body.get("client", ""))), f"{epcb} DOCHEAD.client 非 16 位 hex"
+
+            types = {head["type"] for head, _ in records}
+            assert {"META", "CANVAS", "LAYER"} <= types, f"{epcb} 缺少 META/CANVAS/LAYER"
+            meta_body = next(body for head, body in records if head["type"] == "META")
+            assert meta_body.get("title") == title, f"{epcb} META.title 与文件名不一致"
+            assert any(
+                head["type"] == "POLY" and body.get("polyType") == "BOARD_OUTLINE"
+                for head, body in records
+            ), f"{epcb} 缺少 BOARD_OUTLINE POLY"
+
+            declared_nets = {
+                json.loads(head["id"])[1]
+                for head, _ in records
+                if head["type"] == "NET" and isinstance(head.get("id"), str)
+            }
+            for head, body in records:
+                kind = head["type"]
+                if kind == "PAD":
+                    assert pad_required <= body.keys(), f"{epcb} PAD 缺字段: {pad_required - body.keys()}"
+                elif kind == "FILL":
+                    assert fill_required <= body.keys(), f"{epcb} FILL 缺字段: {fill_required - body.keys()}"
+                elif kind == "LINE":
+                    assert line_required <= body.keys(), f"{epcb} LINE 缺字段: {line_required - body.keys()}"
+                if kind in ("PAD", "FILL", "LINE") and body.get("netName"):
+                    assert body["netName"] in declared_nets, f"{epcb} 未声明网络 {body['netName']}"
+
+    # 校验公开示例配置中的 pcb 字段均与目标工程清单中的实际 title 一致
+    checks = [
+        (ROOT / "examples/fem/K01-Bar/K01-Bar.eprj3", ROOT / "examples/dc/bar.json"),
+        (ROOT / "examples/revision/before/revision.eprj3", ROOT / "examples/revision/config.json"),
+        (ROOT / "examples/revision/after/revision.eprj3", ROOT / "examples/revision/config.json"),
+    ]
+    for eprj3_path, cfg_path in checks:
+        manifest = json.loads(eprj3_path.read_text("utf8"))
+        titles = {p["title"] for p in manifest["profile"]["pcbs"].values()}
+        cfg = json.loads(cfg_path.read_text("utf8"))
+        assert cfg["pcb"] in titles, f"{cfg_path} 的 pcb={cfg['pcb']!r} 不在 {titles} 中"

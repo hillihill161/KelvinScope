@@ -57,9 +57,13 @@ def test_revision_generator_changes_only_track(tmp_path):
         "after/revision.eprj3",
         "before/pcb/board.epcb2",
         "after/pcb/board.epcb2",
+        "before/sch/Schematic1/Schematic1.ecfg",
+        "before/sch/Schematic1/P1.esch2",
+        "after/sch/Schematic1/Schematic1.ecfg",
+        "after/sch/Schematic1/P1.esch2",
         "config.json",
     ):
-        assert (folder / name).read_bytes() == (expected / name).read_bytes()
+        assert (folder / name).read_text("utf8") == (expected / name).read_text("utf8")
     before = (folder / "before/pcb/board.epcb2").read_text("utf8").split("|\n")
     after = (folder / "after/pcb/board.epcb2").read_text("utf8").split("|\n")
     edits = [(a, b) for a, b in zip(before, after, strict=True) if a != b]

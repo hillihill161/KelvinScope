@@ -275,6 +275,7 @@ class Canvas(QWidget):
             self.update()
             return
         self.outline, self.bounds, self.paths, self.byid = result
+        self.cache.clear()
         self.loading = False
         self.host.log.appendPlainText(
             f"显示缓存载入与主线程接收完成 · {time.perf_counter() - self.loading_started:.3f} s"
@@ -531,7 +532,7 @@ class Canvas(QWidget):
         p.setTransform(t)
         p.fillPath(self.outline, QColor("#142637"))
         p.strokePath(self.outline, pen("#819bb2", 1.4))
-        if m >= 9 and m <= 11:
+        if self.loading or (m >= 9 and m <= 11):
             p.restore()
             return
         p.resetTransform()

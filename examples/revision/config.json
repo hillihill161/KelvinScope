@@ -1,6 +1,6 @@
 {
   "engine": "differential",
-  "pcb": "P",
+  "pcb": "board",
   "rho_ohm_m": 1.75e-08,
   "stackup": [
     {
