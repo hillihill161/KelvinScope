@@ -278,6 +278,7 @@ def compact_board(board, root):
             "islands",
             "nets",
             "shunts",
+            "non_shunt_sensors",
             "counts",
             "blocked",
             "diagnostics",

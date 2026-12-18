@@ -1,4 +1,5 @@
 import json
+import math
 import platform
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -78,11 +79,24 @@ def analyze(
                 raise ValueError(f"配置 PCB 不唯一或不存在 {selector}")
             if (
                 not isinstance(spec, dict)
-                or set(spec) - {"ports", "targets"}
+                or set(spec) - {"ports", "targets", "max_shunt_ohm", "small_current_mode"}
                 or not isinstance(spec.get("targets", []), list)
                 or not isinstance(spec.get("ports", {}), dict)
+                or (
+                    "small_current_mode" in spec
+                    and not isinstance(spec["small_current_mode"], bool)
+                )
             ):
                 raise ValueError(f"配置字段不正确 {selector}")
+            if "max_shunt_ohm" in spec and spec["max_shunt_ohm"] is not None:
+                v = spec["max_shunt_ohm"]
+                if (
+                    isinstance(v, bool)
+                    or not isinstance(v, (int, float))
+                    or not math.isfinite(float(v))
+                    or float(v) <= 0
+                ):
+                    raise ValueError(f"max_shunt_ohm 配置不正确 {selector}")
             options[keys[0]] = spec
     if pour_proof is not None and len(candidates) != 1:
         raise ValueError("显式重铺凭据需要指定唯一 PCB")

@@ -645,3 +645,88 @@ def test_real_subprocess_stage_c_timeout_preserves_substage(
     assert timeout_diag["stage"] == "C"
     assert timeout_diag["substage"] == item["substage"]
     assert f"[C/{item['substage']}]" in timeout_diag["message"]
+
+
+def test_stage_d_non_shunt_conflict_and_stratified_review(tmp_path):
+    from kelvinscope.batch.report import report
+    from kelvinscope.batch.stages import recognition
+
+    # 1. 带阻值冲突 + 霍尔非电阻传感 + 无外部双网表 -> Stage D 必为 NEEDS_REVIEW，且 HTML/CSV/JSON 完整展示
+    board = {
+        "uuid": "pcb-stage-d",
+        "name": "P1",
+        "components": [
+            {
+                "id": "r31",
+                "ref": "R31",
+                "part": "LMJ25NF2P0R002",
+                "value": "25mΩ",
+                "footprint": "R2512",
+                "attributes": {
+                    "Manufacturer Part": "LMJ25NF2P0R002",
+                    "Description": "合金电阻",
+                },
+                "pin_names": {"1": "1", "2": "2"},
+                "source": {"file": "pcb/P1.epcb2", "line": 10},
+            },
+            {
+                "id": "u_hall",
+                "ref": "U99",
+                "part": "ISO_HALL_20A",
+                "value": None,
+                "footprint": "SOP-8",
+                "attributes": {"Description": "磁隔离霍尔电流传感器"},
+                "pin_names": {"1": "IP+", "2": "IP-", "7": "OUT", "5": "GND"},
+                "source": {"file": "pcb/P1.epcb2", "line": 11},
+            },
+        ],
+        "pads": [
+            {"id": "p1", "component": "r31", "ref": "R31", "num": "1", "net": "N1", "layers": [1], "islands": [0], "center_mm": [0, 0], "source": {"file": "pcb/P1.epcb2", "line": 12}},
+            {"id": "p2", "component": "r31", "ref": "R31", "num": "2", "net": "N2", "layers": [1], "islands": [1], "center_mm": [2, 0], "source": {"file": "pcb/P1.epcb2", "line": 13}},
+        ],
+        "islands": [
+            {"id": 0, "layer": 1, "net": "N1", "region": 0},
+            {"id": 1, "layer": 1, "net": "N2", "region": 1},
+        ],
+        "counts": {"components": 2, "pads": 2},
+        "stack": [1],
+        "diagnostics": [],
+        "source": {"file": "pcb/P1.epcb2", "line": 1},
+        "blocked": False,
+    }
+    row = {"uuid": "pcb-stage-d", "name": "P1", "diagnostics": board["diagnostics"], "stages": {"A": "PASS", "B": "PASS", "C": "PASS", "D": "NOT_RUN", "E": "NOT_RUN"}, "seconds": {"B": 0.1, "C": 0.1, "D": 0.1}}
+    item = {
+        "sample_id": "S_D",
+        "category": "measurement",
+        "name": "StageDTest",
+        "status": "NEEDS_REVIEW",
+        "A": "PASS",
+        "expected_pcbs": ["pcb-stage-d"],
+        "project_sha256": "abc123",
+        "input_sha256": "abc123",
+        "seconds": 0.3,
+        "peak_bytes": 100 * 2**20,
+        "temp_bytes": 0,
+        "diagnostics": [],
+        "pcbs": [row],
+        "version": "0.7.2",
+    }
+    state = recognition(board, row, item, {}, {"files": {"a.eprj3": "1"}})
+    row["stages"]["D"] = state
+    assert state == "NEEDS_REVIEW"
+    assert row["automatic"]["verification_level"] == "project_only"
+    assert row["automatic"]["dual_netlist"] is False
+    assert len(row["automatic"]["value_conflicts"]) == 1
+    assert len(row["automatic"]["non_shunt_sensors"]) == 1
+    assert any(d["code"] == "VALUE_PART_CONFLICT" for d in row["diagnostics"])
+    assert any(d["code"] == "NON_SHUNT_SENSING" for d in row["diagnostics"])
+
+    out = tmp_path / "rep"
+    out.mkdir()
+    report(out, [item], None, False)
+    html_text = (out / "真实工程批量测试报告.html").read_text("utf-8")
+    csv_text = (out / "样本测试结果.csv").read_text("utf-8-sig")
+    assert "VALUE_PART_CONFLICT" in html_text
+    assert "NON_SHUNT_SENSING" in html_text
+    assert "verification_level" in csv_text and "non_shunt_sensors" in csv_text
+

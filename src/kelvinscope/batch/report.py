@@ -95,10 +95,47 @@ def metrics(rows):
             if b.get("automatic", {}).get("dual_netlist")
             else None
         ),
-        "直连链返回候选 / 匹配双网表的 PCB",
+        "分层拓扑识别返回通道 / 匹配双网表的 PCB",
         unseen,
     )
-    for title, key in [("分流", "shunt_review"), ("通道", "channel_review")]:
+    rate(
+        "离线拓扑线索",
+        boards,
+        lambda b: (
+            bool(b["automatic"]["channels"])
+            if b.get("automatic", {}).get("verification_level") == "project_only"
+            else None
+        ),
+        "无外部双网表时离线符号+PCB 返回通道线索 / project_only PCB",
+        unseen,
+    )
+    rate(
+        "非电阻传感提示",
+        boards,
+        lambda b: (
+            bool(b["automatic"].get("non_shunt_sensors"))
+            if "automatic" in b
+            else None
+        ),
+        "检出非电阻分流电流传感器件 / 已筛查 PCB",
+        unseen,
+    )
+    rate(
+        "阻值料号冲突",
+        boards,
+        lambda b: (
+            bool(b["automatic"].get("value_conflicts"))
+            if "automatic" in b
+            else None
+        ),
+        "触发 VALUE_PART_CONFLICT / 已筛查 PCB",
+        unseen,
+    )
+    for title, key in [
+        ("分流", "shunt_review"),
+        ("通道", "channel_review"),
+        ("离线通道", "channel_review_project_only"),
+    ]:
         checked = [b[key] for b in boards if key in b]
         correct = sum(len(v["correct"]) for v in checked)
         for field, desc, den in [
@@ -205,6 +242,11 @@ def flat(rows):
             codes = sorted(
                 {d["code"] for d in r["diagnostics"] + b.get("diagnostics", [])}
             )
+            ch_list = auto.get("channels") or []
+            topos = sorted({c.get("topology", "") for c in ch_list if c.get("topology")})
+            out_types = sorted(
+                {c.get("output_type", "") for c in ch_list if c.get("output_type")}
+            )
             yield dict(
                 sample_id=r["sample_id"],
                 category=r["category"],
@@ -220,9 +262,15 @@ def flat(rows):
                 accepted=g.get("accepted"),
                 pours=g.get("pours"),
                 shunts=len(auto["shunts"]) if auto else None,
-                channels=len(auto["channels"] or [])
-                if auto.get("dual_netlist")
+                channels=len(ch_list) if auto.get("verification_level") else None,
+                verification_level=auto.get("verification_level") or "",
+                topologies=" ".join(topos),
+                output_types=" ".join(out_types),
+                non_shunt_sensors=len(auto.get("non_shunt_sensors", []))
+                if auto
                 else None,
+                value_conflicts=len(auto.get("value_conflicts", [])) if auto else None,
+                excluded_loops=len(auto.get("excluded_loops", [])) if auto else None,
                 seconds=r["seconds"],
                 peak_bytes=r["peak_bytes"],
                 temp_bytes=r["temp_bytes"],
@@ -247,6 +295,12 @@ def tablehead():
         "pours",
         "shunts",
         "channels",
+        "verification_level",
+        "topologies",
+        "output_types",
+        "non_shunt_sensors",
+        "value_conflicts",
+        "excluded_loops",
         "seconds",
         "peak_bytes",
         "temp_bytes",
@@ -331,6 +385,15 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,t
         bars("诊断影响工程数 · 前八", dict(errors.most_common(8))),
         bars("耗时分档 · 秒", bins("seconds", 1, [2, 5, 15, 60, 180])),
         bars("进程峰值分档 · MiB", bins("peak_bytes", 2**20, [100, 200, 500, 1000])),
+        bars(
+            "采样通道拓扑类型",
+            Counter(
+                ch.get("topology", "unknown")
+                for b in boards
+                for ch in (b.get("automatic", {}).get("channels") or [])
+            )
+            or {"无": 0},
+        ),
     ]
     for key, title in zip(
         STAGES, ["工程读取", "几何重建", "物理连通", "采样识别", "定量分析"]
@@ -410,6 +473,44 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,t
         )
         for key, val in msgs.items():
             out.append(f"<p><b>{esc(key)}</b> {esc(val)}</p>")
+        auto_b = b.get("automatic") or {}
+        if auto_b.get("channels"):
+            vtag = (
+                "双网表"
+                if auto_b.get("verification_level") == "dual_netlist"
+                else "离线线索"
+            )
+            ch_parts = [
+                f"{c['shunt']}→{c['amp']} [{c.get('topology')}/{c.get('output_type')}]"
+                for c in auto_b["channels"]
+            ]
+            out.append(
+                f"<p><small>拓扑（{vtag}）· {esc(' ; '.join(ch_parts))}</small></p>"
+            )
+        if auto_b.get("excluded_loops"):
+            lp_parts = [
+                f"{x['shunt']}→{x['ic']} ({x.get('topology')})"
+                for x in auto_b["excluded_loops"]
+            ]
+            out.append(
+                f"<p><small>已排除控制回路 · {esc(' ; '.join(lp_parts))}</small></p>"
+            )
+        if auto_b.get("non_shunt_sensors"):
+            ns_parts = [
+                f"{x['ref']}({x.get('part') or ''}:{x.get('kind')})"
+                for x in auto_b["non_shunt_sensors"]
+            ]
+            out.append(
+                f"<p><small>非电阻分流传感 · {esc(' ; '.join(ns_parts))}</small></p>"
+            )
+        if auto_b.get("value_conflicts"):
+            vc_parts = [
+                f"{x['ref']}:{x['value_raw']}≠{x['part_raw']}({x['part_token']})"
+                for x in auto_b["value_conflicts"]
+            ]
+            out.append(
+                f"<p><small>阻值冲突 · {esc(' ; '.join(vc_parts))}</small></p>"
+            )
         if b.get("c_phases"):
             parts = [
                 f"{k}:{v['seconds']}s"

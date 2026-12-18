@@ -90,6 +90,31 @@ def attrs(doc, log):
     return result
 
 
+def symbol_pins(docs, sym_id):
+    """离线提取 SYMBOL 文档的 {Pin Number: Pin Name} 映射，存在同名冲突时标记不确定。"""
+    if not sym_id:
+        return {}, False
+    doc = docs.get(("SYMBOL", str(sym_id)))
+    if not doc:
+        return {}, False
+    prop_map = attrs(doc, [])
+    pins = {}
+    conflicts = set()
+    for p in doc.active("PIN"):
+        pa = prop_map.get(p.id, {})
+        num = string(pa.get("Pin Number") or pa.get("Number"))
+        name = string(pa.get("Pin Name") or pa.get("Name"))
+        if not num or not name:
+            continue
+        if num in pins and pins[num] != name:
+            conflicts.add(num)
+        else:
+            pins[num] = name
+    for num in conflicts:
+        pins.pop(num, None)
+    return pins, bool(conflicts)
+
+
 def schematic_index(project, docs):
     result = defaultdict(list)
     pages = []
@@ -235,6 +260,7 @@ def confirmed_hole(editor, component, pad, center):
 class Builder:
     def __init__(self, d, project, docs, schematics, *, verified_units=None):
         self.d = d
+        self._symbol_pin_cache = {}
         # The conversion to a directory project can preserve the old PCB
         # records. Pad units follow DOCHEAD, not the presence of an editor.
         self.legacy_pads = d.head.get("editVersion") == "3.2.91"
@@ -398,6 +424,10 @@ class Builder:
         if d["layerId"] not in (1, 2):
             raise ValueError("器件层号非顶底层")
         pose = Pose(*xy(d, "x", "y"), number(d["angle"]), d["layerId"] == 2)
+        sym_id = props.get("Symbol") or meta.get("attributes", {}).get("Symbol")
+        if sym_id not in self._symbol_pin_cache:
+            self._symbol_pin_cache[sym_id] = symbol_pins(self.docs, sym_id)
+        pin_names, pin_conflict = self._symbol_pin_cache[sym_id]
         c = {
             "id": r.id,
             "ref": ref,
@@ -408,6 +438,8 @@ class Builder:
             "lcsc": props.get("Supplier Part") or props.get("LCSC Part"),
             "value": props.get("Value") or props.get("Resistance") or props.get("阻值"),
             "attributes": props,
+            "pin_names": dict(pin_names),
+            "pin_names_conflict": pin_conflict,
             "sheet": sheet and sheet["source"],
             "source": r.src,
             "raw": d,

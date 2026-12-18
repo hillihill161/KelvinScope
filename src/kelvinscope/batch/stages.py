@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ..api import finish_board, prepare_builder, serialize
 from ..board import schematic_index
-from ..chains import identify
+from ..chains import identify, identify_board
 from ..connectivity import connect
 from ..detection import detect
 from ..parser import issue, project_entry, read_project
@@ -97,10 +97,20 @@ def matched(value, item, row):
 
 def recognition(b, row, item, refs, project):
     detect(b, {})
+    non_shunt_ids = {s["id"] for s in b.get("non_shunt_sensors", [])}
     auto = row["automatic"] = {
         "shunts": b["shunts"],
+        "non_shunt_sensors": b.get("non_shunt_sensors", []),
+        "value_conflicts": [
+            {"ref": s["ref"], **s["value_conflict"]}
+            for s in b["shunts"]
+            if s.get("value_conflict")
+        ],
         "amplifiers": [],
         "channels": None,
+        "excluded_loops": [],
+        "verification_level": None,
+        "dual_netlist": False,
         "missing": [],
     }
     for c in b["components"]:
@@ -114,7 +124,11 @@ def recognition(b, row, item, refs, project):
             text,
             re.IGNORECASE,
         )
-        if hint and not any(s["id"] == c["id"] for s in b["shunts"]):
+        if (
+            hint
+            and not any(s["id"] == c["id"] for s in b["shunts"])
+            and c["id"] not in non_shunt_ids
+        ):
             auto["amplifiers"].append(
                 {
                     "ref": c["ref"],
@@ -138,12 +152,14 @@ def recognition(b, row, item, refs, project):
                     or not nets[side]["components"]
                 ):
                     raise ValueError("缺少有效器件网表")
-            auto["dual_netlist"] = True
-            auto["differential_pins"] = []
+            diff_pins = []
             for c in nets["schematic"]["components"].values():
                 pins = list(c["pinInfoMap"].values())
-                if any(re.search(r"IN[+−-]$", x["name"], re.IGNORECASE) for x in pins):
-                    auto["differential_pins"].append(
+                if any(
+                    re.search(r"(?:IN|VIN|SENSE|RS|CS|SH)[+−-]$|IN[PNM]$", x["name"], re.IGNORECASE)
+                    for x in pins
+                ):
+                    diff_pins.append(
                         {
                             "ref": c["props"]["Designator"],
                             "pins": [
@@ -162,9 +178,25 @@ def recognition(b, row, item, refs, project):
                     else "NEEDS_REVIEW"
                 )
             else:
+                auto["dual_netlist"] = True
+                auto["verification_level"] = "dual_netlist"
+                auto["differential_pins"] = diff_pins
                 auto["channels"] = found["channels"]
+                auto["excluded_loops"] = found.get("excluded_loops", [])
                 auto["physical_review"] = b["blocked"]
-                state = "NEEDS_REVIEW" if b["blocked"] else "PASS"
+                all_hb_confirmed = bool(found["channels"]) and all(
+                    ch.get("topology") == "half_bridge_direct_differential"
+                    and not ch.get("needs_confirmation", False)
+                    for ch in found["channels"]
+                )
+                if (
+                    all_hb_confirmed
+                    and not b["blocked"]
+                    and not auto["value_conflicts"]
+                ):
+                    state = "PASS"
+                else:
+                    state = "NEEDS_REVIEW"
         except (
             OSError,
             ValueError,
@@ -173,15 +205,39 @@ def recognition(b, row, item, refs, project):
             AttributeError,
             IndexError,
         ) as exc:
-            auto.pop("dual_netlist", None)
+            auto["dual_netlist"] = False
+            auto["verification_level"] = None
             issue(diag, "NETLIST_REVIEW", exc, b["source"], "warning")
             auto["missing"].append("匹配且完整的双网表")
     else:
         auto["missing"].append("双网表")
+        found = identify_board(b, project)
+        auto["verification_level"] = "project_only"
+        auto["channels"] = found["channels"]
+        auto["excluded_loops"] = found.get("excluded_loops", [])
+        state = "NEEDS_REVIEW"
+
     if not auto["channels"]:
-        auto["missing"].extend(
-            ["正负采样端与极性", "电流入口和出口", "输出与 ADC 接收端", "通道数"]
-        )
+        if auto["non_shunt_sensors"] and not auto["shunts"]:
+            auto["missing"].append(
+                "确认本板是否仅采用非电阻分流电流传感方案（无外部分流电阻）"
+            )
+        elif auto["excluded_loops"] and not auto["amplifiers"]:
+            auto["missing"].append(
+                "已排除内环限流控制回路，请确认是否存在额外采样通道"
+            )
+        else:
+            auto["missing"].extend(
+                ["正负采样端与极性", "电流入口和出口", "输出与 ADC 接收端", "通道数"]
+            )
+    else:
+        seen_missing = set(auto["missing"])
+        for ch in auto["channels"]:
+            for m_item in ch.get("missing_inputs", []):
+                if m_item not in seen_missing:
+                    seen_missing.add(m_item)
+                    auto["missing"].append(m_item)
+
     if "label" in refs:
         try:
             label = read(Path(refs["label"]))
@@ -203,14 +259,24 @@ def recognition(b, row, item, refs, project):
                 }
             if expected.get("channels_complete") is True:
                 truth = {(s["shunt"], s["amp"]) for s in expected["channels"]}
-                found = {(s["shunt"], s["amp"]) for s in auto["channels"] or []}
+                found_pairs = {
+                    (s["shunt"], s["amp"]) for s in (auto["channels"] or [])
+                }
                 if auto.get("dual_netlist"):
                     row["channel_review"] = {
-                        "correct": sorted(truth & found),
-                        "false_positive": sorted(found - truth),
-                        "missed": sorted(truth - found),
+                        "correct": sorted(truth & found_pairs),
+                        "false_positive": sorted(found_pairs - truth),
+                        "missed": sorted(truth - found_pairs),
+                        "verification_level": "dual_netlist",
                     }
-                if not truth and not found and not auto["shunts"]:
+                elif auto.get("verification_level") == "project_only":
+                    row["channel_review_project_only"] = {
+                        "correct": sorted(truth & found_pairs),
+                        "false_positive": sorted(found_pairs - truth),
+                        "missed": sorted(truth - found_pairs),
+                        "verification_level": "project_only",
+                    }
+                if not truth and not found_pairs and not auto["shunts"]:
                     state = "NOT_APPLICABLE"
             row["independent_label"] = label
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
