@@ -151,7 +151,7 @@ def detect(board, config):
         # “电流分流监控器”和 current sense amplifier 也含分流关键词。
         # 不用引脚数量作硬阈值，四端 Kelvin 电阻仍可作为候选。
         active = re.search(
-            r"放大器|监控器|监测器|检测芯片|传感器|控制器|amplifier|monitor|sensor|controller|\bADC\b",
+            r"放大器|监控器|监测器|检测芯片|传感器|控制器|模数转换器|数模转换器|转换器|amplifier|monitor|sensor|controller|converter|\b(?:ADC|DAC)\b",
             text,
             re.IGNORECASE,
         )

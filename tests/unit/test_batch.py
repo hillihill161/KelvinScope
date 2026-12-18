@@ -242,6 +242,8 @@ def test_tolerance(s, v):
         "current sense amplifier",
         "采样率:860Hz",
         "分流和总线电压监测器",
+        "带I2C接口的12位、8通道采样模数转换器",
+        "12-bit sampling analog-to-digital converter",
     ],
 )
 def test_active_devices_not_shunts(description):
