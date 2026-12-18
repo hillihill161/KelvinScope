@@ -31,6 +31,24 @@ def arguments(sub):
     )
     p.add_argument("--workers", type=int, choices=range(1, 5), default=1)
     p.add_argument("--timeout", type=float, default=300, help="单工程墙钟秒数")
+    p.add_argument(
+        "--max-memory-mib",
+        type=float,
+        default=None,
+        help="单工程峰值工作集告警阈值（MiB），超限时记录 MEMORY_PRESSURE 诊断",
+    )
+    p.add_argument(
+        "--large-pcb-mib",
+        type=float,
+        default=20.0,
+        help="多并发下自动降为单并发的 PCB 文档总大小阈值（MiB），0 表示禁用",
+    )
+    p.add_argument(
+        "--large-pcb-records",
+        type=int,
+        default=50000,
+        help="多并发下自动降为单并发的 PCB 文档记录行数阈值，0 表示禁用",
+    )
     p.add_argument("--resume", action="store_true")
     p.add_argument("--cancel-file", type=Path, help="检测到此文件后终止并保存")
     p.add_argument("--evidence", type=Path, help="独立标注、网表、工况和凭据索引")

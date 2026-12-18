@@ -1,7 +1,7 @@
 """单层两端子工况、求解记录与独立矩形参考。"""
 
-import logging
 import itertools
+import logging
 import math
 from pathlib import Path
 

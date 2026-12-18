@@ -1,7 +1,6 @@
 """Multi-excitation P1 DC sampling with a separate gauge per conductive component."""
 
 import itertools
-
 import logging
 
 import numpy as np

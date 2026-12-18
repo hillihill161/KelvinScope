@@ -1,7 +1,7 @@
 """桌面工作区与隔离任务管理。"""
 
-import sys
 import shutil
+import sys
 import tempfile
 import time
 from copy import deepcopy

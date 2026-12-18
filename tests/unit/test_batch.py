@@ -398,3 +398,250 @@ def test_report_bins_show_disjoint_ranges():
     page = render(rows, {}, None, list(flat(rows)), False)
     assert page.index("≤ 2</span>") < page.index("(2, 5]</span>")
     assert '≤ 2</span><i style="width:100.00%"></i><strong>2</strong>' in page
+
+
+def test_stage_c_substages_and_timeout_checkpoint(tmp_path):
+    from types import SimpleNamespace
+
+    from kelvinscope.batch.runner import fail, init
+    from kelvinscope.connectivity import PHASES
+
+    data = batch(tmp_path, [sample()], "--stage", "C", folder="substage")
+    item = data["samples"][0]
+    assert item["stage_a_scale"]["pcbs"] == 1
+    assert item["stage_a_scale"]["pcb_records"] > 0
+    pcb = item["pcbs"][0]
+    assert list(pcb["c_phases"]) == list(PHASES)
+    for ph in PHASES:
+        assert pcb["c_phases"][ph]["seconds"] >= 0
+        assert "peak_ws_mib" in pcb["c_phases"][ph]
+    assert item["substage"] is None
+    assert "substage" not in pcb
+
+    # 模拟阶段 C 子阶段超时中断时，fail() 应保留具体子阶段而非笼统的 stage C。
+    stalled = init(sample(), SimpleNamespace(stage="C", workers=1, timeout=1))
+    stalled["pcbs"] = [{"stages": {"C": "NOT_RUN"}, "diagnostics": []}]
+    stalled["active"] = 0
+    stalled["stage"] = "C"
+    stalled["substage"] = "C3_union_islands"
+    fail(stalled, "TIMEOUT", "TIMEOUT", "超过单工程时限，保留已完成阶段")
+    assert stalled["status"] == "TIMEOUT"
+    diag = stalled["diagnostics"][-1]
+    assert diag["stage"] == "C"
+    assert diag["substage"] == "C3_union_islands"
+    assert "[C/C3_union_islands]" in diag["message"]
+
+
+def test_max_memory_mib_guardrail(tmp_path):
+    batch(tmp_path, [sample()], "--max-memory-mib", "0", code=2, folder="bad0")
+    batch(tmp_path, [sample()], "--max-memory-mib", "-5", code=2, folder="badneg")
+    batch(tmp_path, [sample()], "--max-memory-mib", "nan", code=2, folder="badnan")
+
+    # 极低阈值必触发 MEMORY_PRESSURE 告警，且不得静默标为 PASS（以原本 PASS 的阶段 A 验证升级）。
+    low_data = batch(
+        tmp_path, [sample()], "--stage", "A", "--max-memory-mib", "1", folder="lowmema"
+    )
+    low_a = low_data["samples"][0]
+    assert low_a["status"] == "WARN"
+    assert low_a["memory_pressure"]["limit_mib"] == 1.0
+    assert low_a["memory_pressure"]["peak_mib"] > 1.0
+    assert low_data["metrics"]["内存告警"]["numerator"] == 1
+    assert low_data["metrics"]["内存告警"]["value"] == 100
+    assert any(
+        d["code"] == "MEMORY_PRESSURE" and d["level"] == "warning"
+        for d in low_a["diagnostics"]
+    )
+
+    # 充足阈值在阶段 A 保持 PASS、阶段 C 不误报 MEMORY_PRESSURE。
+    high_data = batch(
+        tmp_path,
+        [sample()],
+        "--stage",
+        "A",
+        "--max-memory-mib",
+        "100000",
+        folder="highmema",
+    )
+    high_a = high_data["samples"][0]
+    assert high_a["status"] == "PASS"
+    assert high_data["metrics"]["内存告警"]["numerator"] == 0
+    assert "memory_pressure" not in high_a
+    assert not any(d["code"] == "MEMORY_PRESSURE" for d in high_a["diagnostics"])
+
+    high_c = batch(
+        tmp_path,
+        [sample()],
+        "--stage",
+        "C",
+        "--max-memory-mib",
+        "100000",
+        folder="highmemc",
+    )["samples"][0]
+    assert "memory_pressure" not in high_c
+    assert not any(d["code"] == "MEMORY_PRESSURE" for d in high_c["diagnostics"])
+
+
+def test_large_board_auto_serial_downgrade(tmp_path, monkeypatch):
+    batch(tmp_path, [sample()], "--large-pcb-mib", "-1", code=2, folder="badmib")
+    batch(tmp_path, [sample()], "--large-pcb-records", "-1", code=2, folder="badrec")
+
+    # 端到端验证低阈值触发大板自动降并发，并写入 scheduling 与 CONCURRENCY_DOWNGRADED。
+    rows = [sample(BAR, "S1"), sample(EX / "fem/KS-Layers", "S2")]
+    data = batch(
+        tmp_path,
+        rows,
+        "--stage",
+        "B",
+        "--workers",
+        "2",
+        "--large-pcb-records",
+        "50",
+        folder="downgrade",
+    )
+    by_id = {r["sample_id"]: r for r in data["samples"]}
+    assert by_id["S2"]["scheduling"]["downgraded"] is True
+    assert by_id["S2"]["scheduling"]["effective_workers"] == 1
+    assert data["metrics"]["自动降并发"]["numerator"] == 1
+    assert data["metrics"]["自动降并发"]["denominator"] == 2
+    assert any(
+        d["code"] == "CONCURRENCY_DOWNGRADED" for d in by_id["S2"]["diagnostics"]
+    )
+
+    # 验证调度层在运行降级大板时严格排空且并发度不超过 1。
+    from types import SimpleNamespace
+
+    from kelvinscope.batch import runner
+
+    manifest = tmp_path / "sched.json"
+    save(
+        manifest,
+        {"samples": [sample(BAR, "A1"), sample(EX / "fem/KS-Layers", "BIG"), sample(BAR, "A2")]},
+    )
+    out = tmp_path / "sched-out"
+    live = set()
+    max_during_big = 0
+    max_normal = 0
+
+    class FakeProc:
+        def __init__(self, sid, ticks):
+            self.sid = sid
+            self.ticks = ticks
+            self.exitcode = 0
+            self.sentinel = None
+
+        def is_alive(self):
+            self.ticks -= 1
+            return self.ticks > 0
+
+        def join(self, *_):
+            pass
+
+        def close(self):
+            pass
+
+    def fake_launch(job, args, folder, scheduling=None):
+        nonlocal max_during_big, max_normal
+        sid = job[0]["sample_id"]
+        live.add(sid)
+        if "BIG" in live:
+            max_during_big = max(max_during_big, len(live))
+        else:
+            max_normal = max(max_normal, len(live))
+        item = runner.init(job[0], args)
+        item["status"] = "PASS"
+        item["A"] = "PASS"
+        if scheduling:
+            item["scheduling"] = scheduling
+        dest = folder / sid
+        dest.mkdir(parents=True, exist_ok=True)
+        return (item, FakeProc(sid, 3), time.monotonic(), dest, folder / f"id-{sid}.json", sid, job[2], job[3])
+
+    def fake_finish(task, reason=None):
+        item = task[0]
+        live.discard(item["sample_id"])
+        item["seconds"] = 0.01
+        return item
+
+    monkeypatch.setattr(runner, "launch", fake_launch)
+    monkeypatch.setattr(runner, "finish", fake_finish)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    rc = runner.run(
+        SimpleNamespace(
+            manifest=manifest,
+            output=out,
+            sample=None,
+            category=None,
+            stage="B",
+            workers=2,
+            timeout=60,
+            max_memory_mib=None,
+            large_pcb_mib=20.0,
+            large_pcb_records=50,
+            resume=False,
+            cancel_file=None,
+            evidence=None,
+            baseline=None,
+        )
+    )
+    assert rc == 0
+    assert max_during_big == 1
+    result = read(out / "样本测试结果.json")
+    big_row = next(r for r in result["samples"] if r["sample_id"] == "BIG")
+    assert big_row["scheduling"]["downgraded"] is True
+    assert big_row["scheduling"]["effective_workers"] == 1
+
+
+def test_real_subprocess_stage_c_timeout_preserves_substage(
+    factory, tmp_path, monkeypatch
+):
+    from kelvinscope.batch import runner
+    from kelvinscope.connectivity import PHASES
+
+    # 构造单连通簇密集重叠圆焊盘与钻孔，使真实子进程在 C2/C3 阶段停留足够时间以触发精准超时。
+    rows = [head(), record("NET", "N1", {"name": "N1"})]
+    for i in range(420):
+        x = (i % 21) * 12
+        y = (i // 21) * 12
+        rows.append(
+            pad(
+                f"p{i}",
+                x=x,
+                y=y,
+                n="N1",
+                layer=1,
+                plated=True,
+                hole={"type": "ROUND", "diameter": 6},
+                defaultPad={"padType": "ROUND", "width": 20, "height": 20},
+            )
+        )
+    proj = factory(rows)
+    out = tmp_path / "real-timeout"
+    real_monotonic = time.monotonic
+    real_sleep = time.sleep
+    triggered = False
+
+    def fake_monotonic():
+        nonlocal triggered
+        if not triggered and out.exists():
+            for prog in out.glob("*/progress.json"):
+                try:
+                    st = read(prog)
+                except (OSError, ValueError):
+                    continue
+                if st.get("stage") == "C" and st.get("substage") in PHASES:
+                    triggered = True
+                    break
+        return real_monotonic() + (1000.0 if triggered else 0.0)
+
+    monkeypatch.setattr(runner.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(runner.time, "sleep", lambda _: real_sleep(0.005))
+    res = batch(tmp_path, [sample(proj)], "--stage", "C", "--timeout", "60", code=1, folder="real-timeout")
+    assert triggered
+    item = res["samples"][0]
+    assert item["status"] == "TIMEOUT"
+    assert item["stage"] == "C"
+    assert item["substage"] in PHASES
+    timeout_diag = next(d for d in item["diagnostics"] if d["code"] == "TIMEOUT")
+    assert timeout_diag["stage"] == "C"
+    assert timeout_diag["substage"] == item["substage"]
+    assert f"[C/{item['substage']}]" in timeout_diag["message"]

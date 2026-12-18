@@ -144,6 +144,27 @@ def metrics(rows):
             ),
             "已尝试工程",
         )
+    rate(
+        "内存告警",
+        rows,
+        lambda r: (
+            None
+            if r["status"] == "NOT_RUN"
+            else bool(r.get("memory_pressure"))
+            or any(d["code"] == "MEMORY_PRESSURE" for d in r["diagnostics"])
+        ),
+        "触发 MEMORY_PRESSURE 告警 / 已尝试工程",
+    )
+    rate(
+        "自动降并发",
+        rows,
+        lambda r: (
+            None
+            if r["status"] == "NOT_RUN"
+            else bool(r.get("scheduling", {}).get("downgraded"))
+        ),
+        "多并发下触发大板自动降为单并发 / 已尝试工程",
+    )
     for name, key, unit, scale, agg in [
         ("平均耗时", "seconds", "s", 1, lambda a: sum(a) / len(a)),
         ("中位耗时", "seconds", "s", 1, median),
@@ -389,6 +410,14 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,t
         )
         for key, val in msgs.items():
             out.append(f"<p><b>{esc(key)}</b> {esc(val)}</p>")
+        if b.get("c_phases"):
+            parts = [
+                f"{k}:{v['seconds']}s"
+                for k, v in b["c_phases"].items()
+                if isinstance(v, dict) and "seconds" in v
+            ]
+            if parts:
+                out.append(f"<p><small>C 子阶段 · {esc(' / '.join(parts))}</small></p>")
         for key in ("layers_file", "file", "optimization"):
             name = b.get(key) or b.get("numeric", {}).get(key)
             if name:

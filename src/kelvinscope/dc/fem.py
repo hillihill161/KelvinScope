@@ -1,10 +1,9 @@
 """分层 P1 薄片有限元与分段孔壁电阻耦合。每个铜岛使用独立的自由度。"""
 
+import logging
 import warnings
 from dataclasses import dataclass
 from itertools import pairwise
-
-import logging
 
 import numpy as np
 import scipy

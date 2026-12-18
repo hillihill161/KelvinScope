@@ -1,5 +1,6 @@
 """只读 A–E 阶段。阶段完成和物理可信度分别记录。"""
 
+import gc
 import re
 import time
 import traceback
@@ -14,7 +15,7 @@ from ..detection import detect
 from ..parser import issue, project_entry, read_project
 from ..proof import digest
 from . import STAGES, read, save
-from .runner import fail
+from .runner import fail, memory_stats
 
 
 def status(log):
@@ -310,13 +311,24 @@ def evaluate(path, refs, item, folder, checkpoint):
         issue(
             project["diagnostics"], "NO_PCB", "没有有效 PCB 文档", {"file": entry.name}
         )
+    pre_diags = list(item.get("diagnostics", []))
+    pcb_records = sum(
+        sum(d["records"].values())
+        for d in project["documents"]
+        if d["type"] == "PCB" and not d["deleted"]
+    )
     item.update(
         project_sha256=digest(project["files"]),
         entry=entry.name,
         profile=project["profile"],
         metadata=project["metadata"],
         name=item["name"] or project["name"],
-        diagnostics=project["diagnostics"],
+        diagnostics=pre_diags + list(project["diagnostics"]),
+        stage_a_scale={
+            "documents": len(project["documents"]),
+            "pcbs": len(boards),
+            "pcb_records": pcb_records,
+        },
         documents=[
             {
                 k: d[k]
@@ -343,15 +355,21 @@ def evaluate(path, refs, item, folder, checkpoint):
                 "diagnostics": [],
                 "stages": dict.fromkeys(STAGES, "NOT_RUN") | {"A": item["A"]},
                 "seconds": {},
+                "c_phases": {},
             }
         )
     limit = item["parameters"]["stage"]
-    for index, doc in enumerate(boards):
+    doc_keys = set(docs)
+    for index in range(len(boards)):
+        doc = boards[index]
+        doc_id = doc.id
         row = item["pcbs"][index]
-        info = refs.get(doc.id, {})
+        info = refs.get(doc_id, {})
         item["active"] = index
+        board = None
         for step in STAGES[1 : STAGES.index(limit) + 1]:
             item["stage"] = step
+            item["substage"] = None
             checkpoint()
             t = time.monotonic()
             try:
@@ -360,15 +378,44 @@ def evaluate(path, refs, item, folder, checkpoint):
                         doc, project, docs, sch, info.get("proof")
                     ).build()
                     value = geometry(board, row, doc)
+                    # 最后一张板完成 B 阶段后，原始文档流与原理图索引不再需要，提前释放内存。
+                    boards[index] = None
+                    doc = None
+                    if index == len(boards) - 1:
+                        docs = doc_keys
+                        sch = None
+                        gc.collect()
                 elif step == "C":
-                    connect(board)
+
+                    def on_phase(event, phase, seconds, detail, row=row):
+                        if event == "start":
+                            item["substage"] = phase
+                            row["substage"] = phase
+                            checkpoint()
+                            return
+                        stats = memory_stats() or {}
+                        rec = {"seconds": seconds}
+                        if stats.get("ws_bytes") is not None:
+                            rec["ws_mib"] = round(stats["ws_bytes"] / 2**20, 2)
+                        if stats.get("peak_bytes") is not None:
+                            rec["peak_ws_mib"] = round(stats["peak_bytes"] / 2**20, 2)
+                        if stats.get("commit_bytes") is not None:
+                            rec["commit_mib"] = round(stats["commit_bytes"] / 2**20, 2)
+                        if detail:
+                            rec.update(detail)
+                        row["c_phases"][phase] = rec
+                        checkpoint()
+
+                    connect(board, on_phase=on_phase)
+                    item["substage"] = None
+                    row.pop("substage", None)
                     finish_board(board, project, docs, {}, detect_shunts=False)
                     value = connectivity(board, row)
                     row["layers_file"] = f"pcb-{index}-layers.json"
                     save(
                         folder / row["layers_file"],
                         {
-                            "uuid": doc.id,
+                            "uuid": doc_id,
                             "units": "mm",
                             "stack": board["stack"],
                             "layers": row["geometry"]["layers"],
@@ -399,6 +446,11 @@ def evaluate(path, refs, item, folder, checkpoint):
                             ],
                         },
                     )
+                    # 若后续无需进入定量求解（无工况、已阻断或未到 E），释放大体积未钻孔原图元与钻孔。
+                    if limit != "E" or "case" not in info or board["blocked"]:
+                        board["primitives"] = []
+                        board["cuts"] = []
+                        gc.collect()
                 elif step == "D":
                     value = recognition(board, row, item, info, project)
                 else:
@@ -409,6 +461,9 @@ def evaluate(path, refs, item, folder, checkpoint):
                 break
             finally:
                 row["seconds"][step] = round(time.monotonic() - t, 5)
+        item["substage"] = None
+        board = None
+        gc.collect()
     states = {item["A"]} | {
         state for b in item["pcbs"] for state in b["stages"].values()
     }

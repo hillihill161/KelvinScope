@@ -158,7 +158,7 @@ def detect(board, config):
         if (
             active
             and not resistor_package
-            and not re.match(r"^R(?:S|SH)?\d", ref, re.I)
+            and not re.match(r"^R(?:S|SH)?\d", ref, re.IGNORECASE)
         ):
             is_r = hint = False
         value = ohms(c["value"]) if is_r or resistor_package or hint else None
