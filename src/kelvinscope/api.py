@@ -87,32 +87,7 @@ def analyze(
     if pour_proof is not None and len(candidates) != 1:
         raise ValueError("显式重铺凭据需要指定唯一 PCB")
     for d in candidates:
-        builder = Builder(d, project, docs, sch)
-        try:
-            units, proof = read_proof(project, d, builder.stack, pour_proof)
-        except (
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            IndexError,
-            AttributeError,
-            OverflowError,
-            RecursionError,
-        ) as exc:
-            issue(builder.log, "BAD_POUR_PROOF", f"重铺凭据无效 · {exc}", d.src)
-        else:
-            if proof:
-                builder.verified_units = units
-                builder.out["pour_proof"] = proof
-                issue(
-                    builder.log,
-                    "VERIFIED_POURS",
-                    f"{len(units)} 区覆铜已与同版重铺及制造层核对",
-                    d.src,
-                    "info",
-                    proof_sha256=proof["sha256"],
-                )
+        builder = prepare_builder(d, project, docs, sch, pour_proof)
         reference = None
         if d.editor is not None and d.legacy_evidence:
             from .legacy_cam import CAM_ERRORS, complete, prepare
@@ -152,24 +127,57 @@ def analyze(
             from .legacy import reconcile_pins
 
             reconcile_pins(board)
-        detect(board, options.get(d.id, {}))
-        board["blocked"] = any(
-            x["level"] == "error" for x in board["diagnostics"]
-        ) or any(
-            x["level"] == "error" and ("PCB", x["source"].get("doc")) not in docs
-            for x in project["diagnostics"]
-        )
-        board["counts"] = {
-            "components": len(board["components"]),
-            "pads": len(board["pads"]),
-            "nets": sum(n["active"] for n in board["nets"]),
-            "tracks": sum(x["type"] in ("LINE", "ARC") for x in board["primitives"]),
-            "vias": len(board["vias"]),
-            "islands": len(board["islands"]),
-            "regions": len({i["region"] for i in board["islands"]}),
-        }
+        finish_board(board, project, docs, options.get(d.id, {}))
         result["pcbs"].append(board)
     return result
+
+
+def prepare_builder(d, project, docs, sch, pour_proof):
+    builder = Builder(d, project, docs, sch)
+    try:
+        units, proof = read_proof(project, d, builder.stack, pour_proof)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ) as exc:
+        issue(builder.log, "BAD_POUR_PROOF", f"重铺凭据无效 · {exc}", d.src)
+    else:
+        if proof:
+            builder.verified_units = units
+            builder.out["pour_proof"] = proof
+            issue(
+                builder.log,
+                "VERIFIED_POURS",
+                f"{len(units)} 区覆铜已与同版重铺及制造层核对",
+                d.src,
+                "info",
+                proof_sha256=proof["sha256"],
+            )
+    return builder
+
+
+def finish_board(board, project, docs, options, *, detect_shunts=True):
+    if detect_shunts:
+        detect(board, options)
+    board["blocked"] = any(x["level"] == "error" for x in board["diagnostics"]) or any(
+        x["level"] == "error" and ("PCB", x["source"].get("doc")) not in docs
+        for x in project["diagnostics"]
+    )
+    board["counts"] = {
+        "components": len(board["components"]),
+        "pads": len(board["pads"]),
+        "nets": sum(n["active"] for n in board["nets"]),
+        "tracks": sum(x["type"] in ("LINE", "ARC") for x in board["primitives"]),
+        "vias": len(board["vias"]),
+        "islands": len(board["islands"]),
+        "regions": len({i["region"] for i in board["islands"]}),
+    }
 
 
 def encode(value):

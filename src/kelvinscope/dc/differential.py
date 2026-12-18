@@ -2,6 +2,8 @@
 
 import itertools
 
+import logging
+
 import numpy as np
 import scipy
 import shapely as sh
@@ -271,6 +273,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
         }
     cases = []
     for case in cfg["cases_a"]:
+        logging.getLogger("kelvinscope.progress").info("联合求解 · %s A", case)
         currents = np.array([case[k] for k in order], float)
         direct, _, _ = solve(currents, False)
         pred = matrix @ currents
@@ -362,6 +365,7 @@ def solve_differential(board, cfg, *, capture=None):
     schedule = [(h, None) for h in cfg["steps_mm"]]
     schedule.extend((cfg["steps_mm"][-1], target) for target in targets)
     for index, (h, target) in enumerate(schedule):
+        logging.getLogger("kelvinscope.progress").info("第 %d 档 · %s mm · %s",index+1,h,target or "背景网格")
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
                 if target is None:
@@ -385,6 +389,7 @@ def solve_differential(board, cfg, *, capture=None):
                     convergence(levels[-2], span)
                     row["span_change"] = span["relative_change"]
                 levels.append(row)
+                logging.getLogger("kelvinscope.progress").info("网格 %s mm · %s 节点 · %s 单元", row["step_mm"], row["nodes"], row["cells"])
         except DCError as exc:
             exc.detail["step_mm"] = h
             if target is not None:

@@ -3,7 +3,16 @@
 import math
 from dataclasses import dataclass
 
-from shapely import LineString, Point, Polygon, box, union_all
+from shapely import (
+    LineString,
+    MultiPolygon,
+    Point,
+    Polygon,
+    STRtree,
+    box,
+    prepare,
+    union_all,
+)
 from shapely.affinity import rotate, scale, translate
 
 from .parser import number
@@ -254,6 +263,50 @@ def copper_path(d, t):
     return LineString([a, b])
 
 
+def parity_body(shapes):
+    """大批严格嵌套或分离的闭环按深度构面，相切等情况仍用原逐环检查。"""
+    if len(shapes) >= 64:
+        tree = STRtree(shapes)
+        areas = [p.area for p in shapes]
+        parents = {}
+        depth = {}
+        for i in sorted(range(len(shapes)), key=lambda j: -areas[j]):
+            poly = shapes[i]
+            prepare(poly)
+            containers = []
+            for j in tree.query(poly):
+                if j not in depth:
+                    continue
+                other = shapes[j]
+                if other.contains_properly(poly):
+                    containers.append(j)
+                elif other.intersects(poly):
+                    break
+            else:
+                depth[i] = len(containers)
+                if containers:
+                    parent = min(containers, key=areas.__getitem__)
+                    parents.setdefault(parent, []).append(poly.exterior)
+                continue
+            break
+        else:
+            result = MultiPolygon(
+                [
+                    Polygon(shapes[i].exterior, parents.get(i, []))
+                    for i in depth
+                    if depth[i] % 2 == 0
+                ]
+            )
+            if result.is_valid:
+                return result
+    body = Polygon()
+    for p in shapes:
+        if body.boundary.crosses(p.boundary):
+            raise ValueError("覆铜轮廓相交")
+        body = body.symmetric_difference(p)
+    return body
+
+
 def pour(parent, cache, boundary, *, verified_unit=None, checks=None):
     """边界约束单位。内缩只允许使用外部复验过的单位，越界始终拒绝。"""
     if verified_unit is not None and verified_unit not in (1, 10):
@@ -288,11 +341,7 @@ def pour(parent, cache, boundary, *, verified_unit=None, checks=None):
             if not shapes:
                 raise ValueError("实心覆铜无填充面")
             # 对嵌套避让环按奇偶处理；轮廓不可相交。
-            body = Polygon()
-            for p in shapes:
-                if body.boundary.crosses(p.boundary):
-                    raise ValueError("覆铜轮廓相交")
-                body = body.symmetric_difference(p)
+            body = parity_body(shapes)
             metal = union_all([body, *lines, *traces])
             mismatch = max(abs(a - b) for a, b in zip(metal.bounds, boundary.bounds))
             inside = boundary.buffer(0.001).covers(metal)

@@ -1,6 +1,7 @@
 """单层共回流响应矩阵。行按取样通道，列按独立激励支路。"""
 
 import itertools
+import logging
 from dataclasses import dataclass
 
 import numpy as np
@@ -297,6 +298,7 @@ def solve_response(board, cfg):
         except ArithmeticError as e:
             raise DCError("NUMERIC", f"数值异常 {e}", step_mm=step) from e
         levels.append(level)
+        logging.getLogger("kelvinscope.progress").info("网格 %s mm · %s 节点 · %s 单元", level["step_mm"], level["nodes"], level["cells"])
     refined = len(levels) >= 3 and all(
         b["cells"] > a["cells"] for a, b in itertools.pairwise(levels)
     )

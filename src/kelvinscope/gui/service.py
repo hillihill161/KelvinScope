@@ -1,0 +1,767 @@
+"""桌面任务协议。仅子进程导入解析器和数值库，每次执行都有独立目录。"""
+
+import csv
+import hashlib
+import html
+import json
+import logging
+import os
+import shutil
+import sys
+import tempfile
+import time
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+from .. import __version__
+
+RESULT = {
+    "solve": "dc.json",
+    "optimize": "optimization.json",
+    "compare": "comparison.json",
+}
+NAMES = {"solve": "直流分析", "optimize": "取样优化", "compare": "改板复算"}
+SESSION_FORMAT = "kelvinscope.session.1"
+
+
+def read(p):
+    return json.loads(Path(p).read_text("utf-8-sig"))
+
+
+def write(p, data):
+    Path(p).write_text(
+        json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
+        "utf8",
+    )
+
+
+def sha(p):
+    with Path(p).open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def remove_save_temp(target, root):
+    """只清理由本次任务名称唯一标记的原子保存目录。"""
+    target = Path(target).expanduser().resolve()
+    root = Path(root).resolve()
+    temporary_dir = target.parent / f".{target.name}.{root.name}.save-tmp"
+    if not temporary_dir.is_dir() or temporary_dir.is_symlink():
+        return
+    contents = list(temporary_dir.iterdir())
+    if any(path.name != target.name or path.is_dir() for path in contents):
+        return
+    for path in contents:
+        path.unlink(missing_ok=True)
+    temporary_dir.rmdir()
+
+
+def entry(path):
+    from ..parser import project_entry
+
+    p = project_entry(path)
+    if p.suffix.lower() != ".eprj3":
+        raise ValueError(
+            "桌面工作区需要 .eprj3 文件夹工程。旧版单文件请使用可选 CLI 导入。"
+        )
+    return p
+
+
+def fingerprint(path, proof="", pcb=""):
+    from ..proof import proof_path
+
+    p = entry(path)
+    files = {p.name: sha(p)}
+    for sub in ("pcb", "sch", "library", "lib"):
+        for f in (p.parent / sub).rglob("*"):
+            if f.is_file() and f.suffix.lower() in (
+                ".epcb2",
+                ".esch2",
+                ".ecfg",
+                ".esym2",
+                ".efoo2",
+                ".edev2",
+            ):
+                if not f.resolve().is_relative_to(p.parent):
+                    raise ValueError("工程外引用 " + str(f))
+                files[f.relative_to(p.parent).as_posix()] = sha(f)
+    cache = Path(proof) if proof else proof_path({"files": files}, pcb)
+    return {"files": files, "proof": sha(cache) if cache.is_file() else None}
+
+
+def stamps(s):
+    result = [fingerprint(s["path"], s.get("proof"), s["pcb"])]
+    if s.get("after"):
+        result.append(fingerprint(s["after"], s.get("after_proof"), s["pcb"]))
+    return result
+
+
+def destination(s, target, session_file=True):
+    from ..parser import check_output
+
+    target = Path(target).expanduser().resolve()
+    if session_file and target.suffix.lower() != ".kscope":
+        raise ValueError("分析项目必须保存为 .kscope 文件")
+    for k in ("path", "after"):
+        if s.get(k):
+            source = Path(s[k]).expanduser()
+            if source.exists():
+                check_output(entry(source), target)
+    if any(
+        p.suffix.lower() == ".eprj3"
+        for folder in target.parents
+        for p in folder.glob("*.eprj3")
+    ):
+        raise ValueError("请将结果保存到 PCB 工程目录之外")
+    return target
+
+
+class RelocationRequired(ValueError):
+    def __init__(self, items):
+        self.items = items
+        super().__init__("RELOCATE · 需要重新选择输入位置")
+
+
+class CredentialRequired(RelocationRequired):
+    def __init__(self, key, path, reason):
+        label = "原版覆铜凭据" if key == "proof" else "改版覆铜凭据"
+        self.reason = reason
+        super().__init__([{"key": key, "label": label, "path": str(path)}])
+
+
+def missing_inputs(s):
+    missing = []
+    for key, label in (("path", "原版工程"), ("after", "改版工程")):
+        value = s.get(key)
+        if value and not Path(value).exists():
+            missing.append({"key": key, "label": label, "path": str(value)})
+    for key, label in (("proof", "原版覆铜凭据"), ("after_proof", "改版覆铜凭据")):
+        value = s.get(key)
+        if value and not Path(value).is_file():
+            missing.append({"key": key, "label": label, "path": str(value)})
+    return missing
+
+
+def relocate_candidates(s, target):
+    base = Path(target).resolve().parent
+    locations = s.get("locations", {})
+    found = {}
+    for key in ("path", "after"):
+        old = s.get(key)
+        if not old or Path(old).exists():
+            continue
+        meta = locations.get(key, {})
+        root_name = meta.get("root_name")
+        entry_name = meta.get("entry_name") or Path(old).name
+        relative = meta.get("relative_path")
+        candidates = ([base / relative] if relative else [])
+        candidates += ([base / root_name] if root_name else []) + [base / entry_name, base]
+        for candidate in candidates:
+            if not candidate.exists():
+                continue
+            try:
+                actual = entry(candidate)
+            except (OSError, ValueError, TypeError):
+                continue
+            if actual.name == entry_name:
+                found[key] = str(actual)
+                break
+    for key in ("proof", "after_proof"):
+        old = s.get(key)
+        if old and not Path(old).is_file():
+            meta = locations.get(key, {})
+            candidate = base / meta.get("relative_path", Path(old).name)
+            if candidate.is_file():
+                found[key] = str(candidate)
+    return found
+
+
+def apply_relocation(s, changes):
+    for key, value in (changes or {}).items():
+        if key in ("path", "after"):
+            s[key] = str(entry(value))
+        elif key in ("proof", "after_proof"):
+            path = Path(value).expanduser().resolve()
+            if not path.is_file():
+                raise ValueError(f"{key} 凭据不存在: {path}")
+            s[key] = str(path)
+
+
+def input_locations(s, target):
+    result = {}
+    base = Path(target).resolve().parent
+    previous = s.get("locations", {})
+
+    def relative_path(path):
+        try:
+            return Path(os.path.relpath(path, base)).as_posix()
+        except ValueError:
+            return None
+
+    for key in ("path", "after"):
+        value = s.get(key)
+        if not value:
+            continue
+        p = Path(value).expanduser()
+        if p.exists():
+            p = entry(p)
+            location = {
+                "root_name": p.parent.name,
+                "entry_name": p.name,
+                "relative_path": relative_path(p),
+            }
+            if location["relative_path"] is None:
+                location["absolute_path"] = str(p.resolve())
+        else:
+            location = dict(previous.get(key, {}))
+            location.setdefault("entry_name", p.name)
+            location["absolute_path"] = str(p.resolve())
+        result[key] = location
+    for key in ("proof", "after_proof"):
+        value = s.get(key)
+        if value:
+            p = Path(value).resolve()
+            relative = relative_path(p)
+            location = {"relative_path": relative}
+            if relative is None:
+                location["absolute_path"] = str(p)
+            result[key] = location
+        elif key in previous:
+            result[key] = dict(previous[key])
+    return result
+
+
+def compact_board(board, root):
+    """只缓存显示路径。精确几何始终由内核从工程构建。"""
+    import shapely as sh
+    from PySide6.QtCore import QDataStream, QFile, QIODevice, QPointF
+    from PySide6.QtGui import QPainterPath, QPolygonF
+
+    out = QFile(str(root))
+    if not out.open(QIODevice.WriteOnly):
+        raise OSError(out.errorString())
+    stream = QDataStream(out)
+
+    def path(g):
+        q = QPainterPath()
+        if g is not None:
+            for poly in sh.get_parts(g):
+                if poly.geom_type == "Polygon":
+                    for ring in (poly.exterior, *poly.interiors):
+                        q.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring.coords]))
+        stream << q
+
+    path(board.pop("outline", None))
+    for group in ("primitives", "islands", "cuts"):
+        for item in board[group]:
+            path(item.pop("geometry"))
+            if "raw" in item:
+                item["width_mm"] = item.pop("raw").get("width")
+                if item["width_mm"] is not None:
+                    item["width_mm"] *= 0.0254
+            item.pop("centerline", None)
+    out.close()
+    for p in board["pads"] + board["vias"]:
+        p.pop("drill", None)
+    return {
+        k: board[k]
+        for k in (
+            "uuid",
+            "name",
+            "board",
+            "stack",
+            "size_mm",
+            "components",
+            "pads",
+            "vias",
+            "primitives",
+            "cuts",
+            "islands",
+            "nets",
+            "shunts",
+            "counts",
+            "blocked",
+            "diagnostics",
+            "pour_checks",
+            "pour_proof",
+            "layers",
+            "links",
+        )
+        if k in board
+    }
+
+
+def load(s, root, validate_explicit_proof=False):
+    from ..api import analyze, serialize
+    from ..chains import candidate, identify
+
+    p = entry(s["path"])
+    proof = s.get("proof") or None
+    read_started = time.perf_counter()
+    print("读取工程文件并计算输入摘要 ·", p.name, flush=True)
+    initial_stamp = fingerprint(p, proof, s.get("pcb", ""))
+    print(f"文件读取与摘要核验完成 · {time.perf_counter() - read_started:.3f} s", flush=True)
+    parse_started = time.perf_counter()
+    print("解析与几何构建中", flush=True)
+    data = analyze(p, pcb=s.get("pcb") if proof else None, pour_proof=proof)
+    print(f"解析与几何构建完成 · {time.perf_counter() - parse_started:.3f} s", flush=True)
+    boards = data["pcbs"]
+    if not boards:
+        raise ValueError("没有可用的 PCB 文档，请检查工程清单")
+    selector = s.get("pcb") or s.get("config", {}).get("pcb")
+    matched = (
+        [b for b in boards if selector in (b["uuid"], b["name"])]
+        if selector
+        else boards[:1]
+    )
+    if len(matched) != 1:
+        raise ValueError("配置与当前板不匹配，请重新选择 PCB")
+    b = matched[0]
+    if validate_explicit_proof and proof:
+        bad = next(
+            (d for d in b["diagnostics"] if d.get("code") == "BAD_POUR_PROOF"),
+            None,
+        )
+        if bad:
+            raise CredentialRequired("proof", proof, bad["message"])
+    s.update(path=str(p), pcb=b["uuid"], name=data["project"]["name"])
+    stamp_started = time.perf_counter()
+    s["stamps"] = stamps(s)
+    if (
+        initial_stamp["files"] != data["project"]["files"]
+        or data["project"]["files"] != s["stamps"][0]["files"]
+    ):
+        raise ValueError("解析期间工程已变化，请重新打开")
+    print(f"输入摘要核验完成 · {time.perf_counter() - stamp_started:.3f} s", flush=True)
+    if data["project"]["files"] != s["stamps"][0]["files"]:
+        raise ValueError("解析期间工程已变化，请重新打开")
+    if s.get("nets"):
+        info = identify(dict(data, pcbs=[b]), read(s.pop("nets")))
+        s["identified"] = candidate(info)
+    result = {"projectDiagnostics": data["project"]["diagnostics"], "boards": []}
+    cache_started = time.perf_counter()
+    print("生成显示缓存", flush=True)
+    for i, b in enumerate(boards):
+        result["boards"].append(compact_board(b, root / f"board{i}.bin"))
+    (root / "boards.json").write_text(serialize(result), "utf8")
+    print(f"显示缓存生成完成 · {time.perf_counter() - cache_started:.3f} s", flush=True)
+
+
+def cache_diff(folder):
+    """根据 CLI 导出的几何差集重建本地绘图缓存。"""
+    from PySide6.QtCore import QDataStream, QFile, QIODevice
+
+    from .canvas import GREEN, RED, geometry
+
+    data = read(folder / "geometry_diff.json")
+    f = QFile(str(folder / "diff.bin"))
+    if not f.open(QIODevice.WriteOnly):
+        raise OSError(f.errorString())
+    stream = QDataStream(f)
+    index = []
+
+    def path(layer, kind, color, obj):
+        index.append((layer, kind, color))
+        stream << geometry(obj)
+
+    for row in data["layers"]:
+        for kind, color in (
+            ("common", "#35516a"),
+            ("added", "#22895a"),
+            ("removed", "#a23751"),
+        ):
+            path(row["layer"], kind, color, row[kind])
+    for change in data["changes"]:
+        # Filled areas can be re-serialized without changing any physical copper.
+        # Their actual area differences are already covered by added / removed.
+        if change["type"] not in ("LINE", "ARC"):
+            continue
+        for side, color in (("before", RED), ("after", GREEN)):
+            if obj := change.get(side):
+                path(obj["layer"], side, color, obj["geometry"])
+    f.close()
+    write(folder / "diff-index.json", index)
+
+
+def compute(kind, s, dirs, root):
+    from ..cli import main
+    from .field import prepare
+
+    cfg = dict(s["config"])
+    if cfg.get("pcb") not in (s["pcb"], s["board_name"]):
+        raise ValueError("配置 PCB 身份不符")
+    args = [kind, s["path"]]
+    if s.get("proof"):
+        args += ["--pour-proof", s["proof"]]
+    if kind == "solve":
+        opt = cfg.pop("optimization", {})
+        label = s.get("contact", "主接触")
+        if label != "主接触":
+            from ..dc.optimization import variants
+
+            cfg = dict(variants(cfg, opt))[label]
+    if kind == "compare":
+        if not s.get("after"):
+            raise ValueError("请选择改板 .eprj3")
+        entry(s["after"])
+        args.append(s["after"])
+        rec = (
+            Path(dirs["optimize"]) / "recommended.json"
+            if "optimize" in dirs
+            else Path(s.get("recommendation", ""))
+        )
+        if not rec.is_file():
+            raise ValueError("请先优化或载入 recommended.json")
+        if "optimize" in dirs:
+            cfg = read(rec.parent / "config.json")
+        args += ["--recommendation", str(rec)]
+        if s.get("after_proof"):
+            args += ["--revised-proof", s["after_proof"]]
+        if s.get("refine"):
+            args += ["--refine-mm", str(s["refine"])]
+        if s.get("map"):
+            args += ["--probe-map", s["map"]]
+    config = root / "input.json"
+    write(config, cfg)
+    out = root / kind
+    print(NAMES[kind], "·", cfg["pcb"], "·", cfg.get("steps_mm"), "mm", flush=True)
+    rc = main(args + ["--config", str(config), "-o", str(out)])
+    result = out / RESULT[kind]
+    if not result.is_file():
+        if (out / "diagnostics.json").exists():
+            err = read(out / "diagnostics.json")
+            raise ValueError(
+                str(err.get("code"))
+                + " · "
+                + str(err.get("message"))
+                + " "
+                + str(err)[:600]
+            )
+        raise ValueError("输入不完整，见求解日志")
+    data = read(result)
+    if rc == 2 or data.get("status") == "rejected":
+        err = data.get("error", {})
+        raise ValueError(f"{err.get('code')} · {err.get('message')} {str(err)[:500]}")
+    if kind == "solve":
+        prepare(data, out)
+    elif kind == "optimize":
+        data.pop("view", None)
+        for channel in data["channels"]:
+            channel.pop("pair_order", None)
+            channel.pop("pair_scores_ma", None)
+    else:
+        cache_diff(out)
+        data["recommended"] = read(rec)["channels"]
+    write(out / "view.json", data)
+    s.setdefault("times", {})[kind] = datetime.now().isoformat(timespec="seconds")
+
+
+def files(dirs):
+    for kind, folder in dirs.items():
+        for p in Path(folder).rglob("*"):
+            if p.is_file() and p.suffix in (".json", ".npz", ".csv", ".html", ".js"):
+                yield kind + "/" + p.relative_to(folder).as_posix(), p
+
+
+def save(s, dirs, target, root):
+    target = destination(s, target)
+    absent_inputs = missing_inputs(s)
+    current_stamps = None if absent_inputs else stamps(s)
+    stale_inputs = bool(absent_inputs or s.get("changed")) or (
+        current_stamps != s.get("stamps")
+    )
+    if stale_inputs:
+        dirs = {}
+    archive = root / "session.zip"
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=2) as z:
+        manifest = {}
+        state = dict(s)
+        state["locations"] = input_locations(s, target)
+        if stale_inputs:
+            state["changed"] = True
+        write(
+            root / "session.json",
+            {
+                "format": SESSION_FORMAT,
+                "software_version": __version__,
+                "version": __version__,
+                "state": state,
+            },
+        )
+        for name, p in [("session.json", root / "session.json"), *files(dirs)]:
+            z.write(p, name)
+            manifest[name] = sha(p)
+        z.writestr("sha256.json", json.dumps(manifest, ensure_ascii=False))
+    temporary_dir = target.parent / f".{target.name}.{root.name}.save-tmp"
+    temporary_dir.mkdir(mode=0o700)
+    temporary = temporary_dir / target.name
+    try:
+        with archive.open("rb") as source, temporary.open("wb") as dest:
+            shutil.copyfileobj(source, dest)
+            dest.flush()
+            os.fsync(dest.fileno())
+        if current_stamps is not None and stamps(s) != current_stamps:
+            raise ValueError("INPUT_CHANGED · 保存期间工程或凭据发生变化")
+        os.replace(temporary, target)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+            temporary_dir.rmdir()
+        except OSError:
+            # Cleanup trouble must not hide the save failure or report failure
+            # after a successful atomic replacement.
+            pass
+
+
+def reopen(target, root, relocate=None):
+    with zipfile.ZipFile(target) as z:
+        manifest = json.loads(z.read("sha256.json"))
+        raw = z.read("session.json")
+        if hashlib.sha256(raw).hexdigest() != manifest["session.json"]:
+            raise ValueError("分析项目摘要损坏")
+        meta = json.loads(raw)
+        format_version = meta.get("format", SESSION_FORMAT)
+        if format_version != SESSION_FORMAT:
+            raise ValueError("不支持的分析文件格式 " + str(format_version))
+        s = meta["state"]
+        apply_relocation(s, relocate)
+        apply_relocation(s, relocate_candidates(s, target))
+        missing = missing_inputs(s)
+        if missing:
+            raise RelocationRequired(missing)
+        before = s.get("stamps")
+        load(s, root, validate_explicit_proof=True)
+        dirs = {}
+        if before != s["stamps"] or s.get("changed"):
+            s.pop("ui", None)
+            s["confirmed"] = False
+            s["stale"] = True
+            s.pop("changed", None)
+            return s, dirs
+        old_version = meta.get("software_version", meta.get("version", "0.0.0"))
+        if old_version != __version__:
+            s["stale"] = True
+            s["result_review"] = True
+            old_parts = str(old_version).split(".")
+            current_parts = __version__.split(".")
+            if old_parts[:2] != current_parts[:2]:
+                s["confirmed"] = False
+            return s, dirs
+        if any(name.startswith("compare/") for name in manifest):
+            after = entry(s["after"])
+            from ..api import analyze
+
+            revised = analyze(
+                after,
+                pcb=s.get("pcb"),
+                pour_proof=s.get("after_proof") or None,
+            )
+            board = next(
+                (b for b in revised["pcbs"] if b["uuid"] == s.get("pcb")), None
+            )
+            if board is None:
+                raise ValueError("改版工程的 PCB 身份与已保存对比不符")
+            after_proof = s.get("after_proof")
+            if after_proof:
+                bad = next(
+                    (
+                        d
+                        for d in board["diagnostics"]
+                        if d.get("code") == "BAD_POUR_PROOF"
+                    ),
+                    None,
+                )
+                if bad:
+                    raise CredentialRequired("after_proof", after_proof, bad["message"])
+        for name, digest in manifest.items():
+            if name == "session.json":
+                continue
+            key = name.split("/")[0]
+            dest = (root / name).resolve()
+            if (
+                key not in RESULT
+                or not dest.is_relative_to(root / key)
+                or ":" in name
+                or "\\" in name
+                or dest.suffix not in (".json", ".npz", ".html", ".csv", ".js")
+            ):
+                raise ValueError("非法分析文件路径")
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            with z.open(name) as i, dest.open("xb") as f:
+                shutil.copyfileobj(i, f)
+            if sha(dest) != digest:
+                raise ValueError("分析结果摘要损坏 · " + name)
+            dirs[key] = str(root / key)
+    if "compare" in dirs:
+        cache_diff(root / "compare")
+    return s, dirs
+
+
+def export(s, dirs, target, root):
+    destination(s, target, session_file=False)
+    target.mkdir()
+    for name, p in files(dirs):
+        dest = target / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, dest)
+    for png in root.glob("*.png"):
+        shutil.copyfile(png, target / png.name)
+    esc = lambda x: html.escape(str(x))
+    page = [
+        '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>KelvinScope · 分析记录</title><style>body{background:#0d1723;color:#deebf5;font:16px/1.6 Microsoft YaHei,sans-serif;max-width:1120px;margin:3em auto;padding:0 2em}a,h2{color:#51d6de}img{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>',
+        f"<h1>KelvinScope {__version__}　{esc(s['name'])}</h1><p>PCB · {esc(s['board_name'])}　{esc(s['summary'])}</p><p>含私人设计信息，请谨慎分享。直流离散模型，材料与接触需核实。试引不代表实际布线或 DRC。网格稳定不证明实板精度。</p>",
+    ]
+    data = {"version": __version__, "session": s}
+    with (target / "工况.csv").open("x", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(
+            [
+                "工况",
+                "读数通道",
+                "实际 A",
+                "读数 A",
+                "有符号误差 mA",
+                "绝对误差 mA",
+                "相对误差 %",
+                "电压 V",
+            ]
+        )
+        for kind in dirs:
+            v = data[kind] = read(target / kind / RESULT[kind])
+            doc = "dc.html" if kind == "solve" else "index.html"
+            page.append(
+                f'<h2><a href="{kind}/{doc}">{NAMES[kind]} · 打开交互报告</a></h2>{esc(s["times"][kind])}　{esc(v.get("status") or ("网格稳定" if v["stable"] else "需要复核"))}'
+            )
+            if kind == "optimize":
+                page.append(
+                    '<p><a href="optimize/recommended.json">推荐坐标与参数</a> · 仅用于局部试引</p>'
+                )
+            if kind == "compare":
+                page.append(
+                    '<p><a href="compare/comparison.csv">全部接触组及改板误差</a></p>'
+                )
+            if kind == "solve":
+                last = v["levels"][-1]
+                for i, c in enumerate(
+                    last.get("cases", [{"readings": [last.get("sampling", {})]}])
+                ):
+                    for j, r in enumerate(c["readings"]):
+                        name = v.get("order", ["单路"])[j]
+                        if name.lstrip().startswith(("=", "-", "+", "@")):
+                            name = "'" + name
+                        error = r.get(
+                            "error_ma", 1000 * r["error_a"] if "error_a" in r else None
+                        )
+                        pct = r.get(
+                            "relative_error_pct",
+                            100 * r["relative_error"]
+                            if r.get("relative_error") is not None
+                            else None,
+                        )
+                        w.writerow(
+                            [
+                                i + 1,
+                                name,
+                                r.get("actual_a", v["settings"].get("current_a")),
+                                r.get("indicated_a"),
+                                error,
+                                abs(error) if error is not None else None,
+                                pct,
+                                r.get("measured_v", last.get("drop_v")),
+                            ]
+                        )
+        if "solve" not in dirs:
+            if "compare" in dirs:
+                for row in data["compare"]["rows"]:
+                    name = row["channel"]
+                    if name.lstrip().startswith(("=", "-", "+", "@")):
+                        name = "'" + name
+                    w.writerow(
+                        [
+                            row["case"],
+                            name,
+                            row["actual_a"],
+                            row["recalculated_a"],
+                            row["recalculated_signed_ma"],
+                            row["Er_ma"],
+                            None,
+                            None,
+                        ]
+                    )
+            elif "optimize" in dirs:
+                for name, ch in zip(
+                    data["optimize"]["order"], data["optimize"]["channels"], strict=True
+                ):
+                    if name.lstrip().startswith(("=", "-", "+", "@")):
+                        name = "'" + name
+                    for row in ch["baseline"][0]["cases"]:
+                        w.writerow(
+                            [
+                                row["case"],
+                                name,
+                                row["actual_a"],
+                                row["indicated_a"],
+                                row["error_ma"],
+                                row["absolute_error_ma"],
+                                row["relative_error_pct"],
+                                row["measured_v"],
+                            ]
+                        )
+    write(target / "analysis.json", data)
+    page.append(
+        '<p><a href="analysis.json">完整分析数据</a>　<a href="工况.csv">工况与误差</a></p><img src="PCB.png">'
+    )
+    if (target / "compare.png").exists():
+        page.append('<img src="compare.png">')
+    for title, key in (
+        ("参数、层叠与模型假设", "config"),
+        ("输入摘要", "stamps"),
+        ("诊断", "diagnostics"),
+    ):
+        page.append(
+            f"<details><summary>{title}</summary><pre>"
+            + esc(json.dumps(s[key], ensure_ascii=False, indent=2))
+            + "</pre></details>"
+        )
+    (target / "index.html").write_text("\n".join(page) + "</html>", "utf8")
+
+
+def run(root):
+    job = read(root / "job.json")
+    s, kind, dirs = job["state"], job["kind"], job["dirs"]
+    if kind == "open":
+        load(s, root)
+    elif kind == "restore":
+        s, dirs = reopen(Path(job["target"]), root, s.get("relocate"))
+    else:
+        if s.get("changed") and kind in RESULT:
+            raise ValueError("INPUT_CHANGED · 请先重新打开 PCB")
+        if kind == "compare":
+            current = stamps(s)
+            if current[0] != s["stamps"][0]:
+                raise ValueError("INPUT_CHANGED · 原版工程或凭据已变化")
+            s["stamps"] = current
+        if kind != "save" and stamps(s) != s["stamps"]:
+            raise ValueError("INPUT_CHANGED · 工程或覆铜凭据已变化，请重新打开")
+        if kind in RESULT:
+            compute(kind, s, dirs, root)
+            dirs[kind] = str(root / kind)
+        else:
+            (save if kind == "save" else export)(s, dirs, Path(job["target"]), root)
+    if kind not in ("save", "restore") and stamps(s) != s["stamps"]:
+        raise ValueError("INPUT_CHANGED · 执行期间工程发生变化，请重新打开")
+    write(root / "done.json", {"state": s, "dirs": dirs})
+
+
+if __name__ == "__main__":
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    try:
+        run(Path(sys.argv[1]).resolve())
+    except Exception as exc:
+        logging.getLogger(__name__).exception("运行失败")
+        error = {"error": str(exc)}
+        if isinstance(exc, RelocationRequired):
+            error["relocation"] = exc.items
+        write(Path(sys.argv[1]) / "error.json", error)
+        sys.exit(1)

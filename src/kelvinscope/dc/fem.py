@@ -4,6 +4,8 @@ import warnings
 from dataclasses import dataclass
 from itertools import pairwise
 
+import logging
+
 import numpy as np
 import scipy
 import shapely as sh
@@ -350,6 +352,7 @@ def solve_fem(board, cfg):
                 default=0,
             )
         levels.append(stats)
+        logging.getLogger("kelvinscope.progress").info("网格 %s mm · %s 节点 · %s 单元", stats["step_mm"], stats["nodes"], stats["cells"])
         fields.append(field)
     refined = len(levels) >= 3 and all(
         b["cells"] > a["cells"] for a, b in pairwise(levels)

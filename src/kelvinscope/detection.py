@@ -10,7 +10,14 @@ from .parser import issue, number, string
 def ohms(value):
     if value is None:
         return None
-    s = re.sub(r"\s+", "", str(value)).replace("Ω", "Ω").replace("ω", "Ω")
+    raw = str(value).strip()
+    # 只移除有明确分隔的百分比容差，不能把 10R1% 或第二个阻值拼成小数。
+    tolerance = re.fullmatch(
+        r"(.+?)(?:\s+(?:±\s*|\+/-\s*)?|±\s*|\+/-\s*)(\d+(?:\.\d+)?)\s*%", raw
+    )
+    if tolerance and float(tolerance[2]) <= 100:
+        raw = tolerance[1]
+    s = re.sub(r"\s+", "", raw).replace("Ω", "Ω").replace("ω", "Ω")
     m = re.fullmatch(r"(\d*)[Rr](\d+)(?:Ω)?", s)
     if m:
         return float((m[1] or "0") + "." + m[2])
@@ -128,19 +135,33 @@ def detect(board, config):
         )
         hint = bool(
             re.search(
-                "分流|采样|检流|取样|shunt|current sense|kelvin", text, re.IGNORECASE
+                "分流|采样(?!率|频率)|检流|取样(?!率|频率)|shunt|current sense|kelvin",
+                text,
+                re.IGNORECASE,
             )
         )
         is_r = bool(
             re.match(r"^(?:R|RS|RSH)\d", ref, re.IGNORECASE)
             or re.search("电阻|resistor", text, re.IGNORECASE)
-            or hint
         )
         package = str(c["footprint"] or "")
         resistor_package = bool(
             re.search(r"^(?:R|RES)[-_]?(?:SMD|[0-9]{4})", package, re.IGNORECASE)
         )
-        value = ohms(c["value"]) if is_r or resistor_package else None
+        # “电流分流监控器”和 current sense amplifier 也含分流关键词。
+        # 不用引脚数量作硬阈值，四端 Kelvin 电阻仍可作为候选。
+        active = re.search(
+            r"放大器|监控器|监测器|检测芯片|传感器|控制器|amplifier|monitor|sensor|controller|\bADC\b",
+            text,
+            re.IGNORECASE,
+        )
+        if (
+            active
+            and not resistor_package
+            and not re.match(r"^R(?:S|SH)?\d", ref, re.I)
+        ):
+            is_r = hint = False
+        value = ohms(c["value"]) if is_r or resistor_package or hint else None
         c["resistance_ohm"] = value
         low = value is not None and 0 < value <= 0.1
         spec = overrides.get(ref)

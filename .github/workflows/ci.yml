@@ -26,7 +26,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -m pip wheel --no-deps --no-build-isolation . -w dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./.venv/Scripts/python.exe -m pip install --no-index --no-deps dist/kelvinscope-0.6.1-py3-none-any.whl
+          ./.venv/Scripts/python.exe -m pip install --no-index --no-deps dist/kelvinscope-0.7.2-py3-none-any.whl
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -m pip check
       - name: Test installed product and public examples

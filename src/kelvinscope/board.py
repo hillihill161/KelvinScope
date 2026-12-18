@@ -135,8 +135,16 @@ def layer_stack(d, log):
             if r.type == "LAYER_PHYS":
                 phys[int(r.parts(2)[0])] = r.data
             else:
-                n = r.data["layerId"]
-                if type(n) != int:
+                # 有的文档仅在复合键中提供层号。保留原载荷，不补写工程。
+                n = r.data.get("layerId")
+                if r.id.startswith("["):
+                    origin = r.parts(2)[0]
+                    if type(origin) is not int or ("layerId" in r.data and origin != n):
+                        raise ValueError("层号与复合 ID 冲突")
+                    n = origin
+                if type(n) != int or (
+                    "layerId" in r.data and type(r.data["layerId"]) is not int
+                ):
                     raise ValueError("层号非法")
                 layers[n] = r.data
     ids = {1, 2}
@@ -178,6 +186,21 @@ def footprint_layers(fp, replacements, targets):
     origins = {str(i): i for i in custom if 71 <= i <= 270}
     resolved = {i: i for i in origins.values() if targets.get(i, "CUSTOM") == "CUSTOM"}
     for src, dst in replacements.items():
+        # 仅在板层声明同时证明两端均为同侧丝印/装配层时接受。
+        # expand 仍逐项检查图元类型、网络映射和板框，铜层不走此路径。
+        auxiliary = {
+            "3": (9, "TOP_SILK", "TOP_ASSEMBLY"),
+            "4": (10, "BOTTOM_SILK", "BOTTOM_ASSEMBLY"),
+        }
+        if src in auxiliary and type(dst) is int:
+            target, old_type, new_type = auxiliary[src]
+            if (
+                dst == target
+                and targets.get(int(src)) == old_type
+                and targets.get(dst) == new_type
+            ):
+                resolved[int(src)] = dst
+                continue
         if (
             type(dst) is not int
             or not 71 <= dst <= 270
@@ -503,7 +526,9 @@ class Builder:
         copper = []
         for i in layers:
             spec = shapes.get(i, default)
-            g = pose.apply(local.apply(pad_shape(spec, relative_radius=self.legacy_pads)))
+            g = pose.apply(
+                local.apply(pad_shape(spec, relative_radius=self.legacy_pads))
+            )
             if drill_only:
                 if not (
                     spec["padType"] == "ELLIPSE"

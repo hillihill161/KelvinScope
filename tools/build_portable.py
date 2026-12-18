@@ -8,18 +8,26 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]["version"]
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"][
+    "version"
+]
 CACHE = ROOT / ".work/foc-kit"
 PREFIX = "KelvinScope-demo-win64-cp314/"
 RUNTIME = {
     "python-3.14.7-embed-amd64.zip": "d297e5ff019966817ad8502465176139f2d3d840fa4ed84b13bed399a6ab1f15",
 }
 WHEELS = {
+    "shiboken6-6.12.1-cp310-abi3-win_amd64.whl": "2f1946526681a6b18c5cb9bc3dd40c30d1eb1e074d5ae092ab05ecdd9b50b8ff",
+    "pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl": "b5b31abbf2d5c64e8b756d81b198744ef62b0a3c47f0e33ca87523fdd369a9ea",
     "numpy-2.5.5-cp314-cp314-win_amd64.whl": "20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710",
     "scipy-1.18.1-cp314-cp314-win_amd64.whl": "78a0d7c918e74a232394117160e7e3db503377572a45bcef8826e4ab8a35feba",
     "shapely-2.2.0-cp314-cp314-win_amd64.whl": "48dd1d961391f314ab7fa8812c86ca2a727bee2bdca1478730eacaea007da18e",
 }
 ALLOW = (
+    "shiboken6",
+    "shiboken6-6.12.1.dist-info",
+    "PySide6",
+    "pyside6_essentials-6.12.1.dist-info",
     "numpy",
     "numpy.libs",
     "scipy",
@@ -118,6 +126,13 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
                     ):
                         raise ValueError(f"项目 wheel 包含非白名单文件 {info.filename}")
                     add_file(out, manifest, "app/" + info.filename, wheel.read(info))
+        add_file(
+            out,
+            manifest,
+            "桌面使用说明.md",
+            (ROOT / "docs/桌面使用说明.md").read_bytes(),
+        )
+        add_file(out, manifest, "批量核验.md", (ROOT / "docs/批量核验.md").read_bytes())
         examples = ROOT / "examples"
         for path in sorted(examples.rglob("*")):
             if (
@@ -137,10 +152,11 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
                     data = path.read_bytes()
                 add_file(out, manifest, "examples/" + rel, data)
         for filename, text in {
+            "KelvinScope.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nstart "" "%~dp0runtime\\pythonw.exe" -B -X utf8 -m kelvinscope.gui %*\r\n',
             "RUN-DEMO.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --demo --open\r\nif errorlevel 1 pause\r\n',
             "RUN-CLI.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" %*\r\n',
             "SELF-TEST.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --self-test\r\n',
-            "README.txt": f"KelvinScope {VERSION} · 解压到可写目录后，双击 RUN-DEMO.cmd。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。项目公开许可尚待确认，本地包不应外发。\r\n",
+            "README.txt": f"KelvinScope {VERSION} · 解压到可写目录后，双击 KelvinScope.cmd 进入桌面工作区。F1 查看说明，RUN-DEMO.cmd 可另行生成公开示例报告。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。项目公开许可尚待确认，本地包不应外发。\r\n",
         }.items():
             add_file(out, manifest, filename, text.encode("utf8"))
         out.writestr(

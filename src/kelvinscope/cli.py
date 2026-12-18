@@ -18,6 +18,9 @@ def main(argv=None):
     )
     cli.add_argument("--version", action="version", version=__version__)
     sub = cli.add_subparsers(dest="cmd", required=True)
+    from .batch import arguments
+
+    arguments(sub)
     cleanup = sub.add_parser("cleanup-temp", help="精确清理带归属记录的本程序临时副本")
     cleanup.add_argument("path", type=Path, help="错误提示中记录的单个临时目录")
     solve = sub.add_parser("solve", help="求解单层、多层及双侧差分采样响应矩阵")
@@ -65,6 +68,10 @@ def main(argv=None):
             p.add_argument("-o", "--output", required=True, type=Path)
     a = cli.parse_args(argv)
     try:
+        if a.cmd == "batch":
+            from .batch.runner import run
+
+            return run(a)
         if a.cmd == "cleanup-temp":
             from .tempfiles import cleanup as cleanup_copy
 

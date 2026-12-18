@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from shapely import STRtree, set_precision, union_all
+from shapely import STRtree, MultiPolygon, box, prepare, set_precision, union_all
 from shapely.ops import nearest_points
 
 from .geometry import GRID
@@ -24,18 +24,46 @@ def contact(a, b):
     return overlap.area > 0 or overlap.length > 0
 
 
+def cut_index(board):
+    """同一组钻孔只合并一次。先按原精度合并相交的孔，再索引不相交的面。"""
+    cache = {}
+    result = {}
+    for layer in board["stack"]:
+        indices = tuple(
+            i for i, cut in enumerate(board["cuts"]) if layer in cut["layers"]
+        )
+        if indices not in cache:
+            holes = set_precision(
+                union_all([board["cuts"][i]["geometry"] for i in indices]), GRID
+            )
+            cache[indices] = STRtree(list(surfaces(holes)))
+        result[layer] = cache[indices]
+    return result
+
+
+def subtract_cuts(g, tree):
+    if g.is_empty or not len(tree):
+        return g
+    x, y, u, v = g.bounds
+    indices = tree.query(box(x - GRID, y - GRID, u + GRID, v + GRID))
+    if not len(indices):
+        return g
+    parts = tree.geometries.take(sorted(indices))
+    holes = (
+        parts[0]
+        if len(parts) == 1
+        else set_precision(MultiPolygon(parts), GRID, mode="pointwise")
+    )
+    return g.difference(holes)
+
+
 def connect(board):
     log = board["diagnostics"]
     named = board["declared_nets"]
     plated = [p for p in board["pads"] + board["vias"] if p["plated"]]
     drills = STRtree([p["drill"] for p in plated])
     groups = defaultdict(list)
-    holes = {
-        i: set_precision(
-            union_all([x["geometry"] for x in board["cuts"] if i in x["layers"]]), GRID
-        )
-        for i in board["stack"]
-    }
+    holes = cut_index(board)
     outline = board["outline"]
     if outline is not None:
         outline = set_precision(outline, GRID)
@@ -47,7 +75,7 @@ def connect(board):
         g = set_precision(part["geometry"], GRID)
         if outline is not None:
             g = g.intersection(outline)
-        g = g.difference(holes[layer])
+        g = subtract_cuts(g, holes[layer])
         if not g.area:
             if part["type"] == "LINE" and net:
                 matches = [
@@ -96,10 +124,13 @@ def connect(board):
         metal = union_all(geoms, grid_size=GRID)
         for poly in sorted(surfaces(metal), key=lambda g: (-g.area, g.bounds)):
             i = len(islands)
+            prepare(poly)
             members = sorted(
                 j
                 for j in tree.query(poly, predicate="intersects")
-                if poly.intersection(geoms[j]).area > 0
+                # 面内点严格在岛内可证明面积交叠。多面、边界及退化情形仍按面积判定。
+                if poly.contains_properly(geoms[j].representative_point())
+                or poly.intersection(geoms[j]).area > 0
             )
             ids = [items[j]["id"] for j in members]
             island = {
@@ -195,7 +226,12 @@ def connect(board):
         for i in candidates:
             island = islands[i]
             layer = island["layer"]
-            length = island["geometry"].intersection(boundary).length
+            surface = island["geometry"]
+            length = (
+                boundary.length
+                if surface.covers(boundary)
+                else surface.intersection(boundary).length
+            )
             if length <= GRID:
                 continue
             context = {

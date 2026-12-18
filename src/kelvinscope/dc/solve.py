@@ -1,5 +1,6 @@
 """单层两端子工况、求解记录与独立矩形参考。"""
 
+import logging
 import itertools
 import math
 from pathlib import Path
@@ -182,6 +183,7 @@ def solve_board(board: dict, settings: dict) -> dict:
         except ArithmeticError as e:
             raise DCError("NUMERIC", f"数值异常 {e}", step_mm=step) from e
         levels.append(level)
+        logging.getLogger("kelvinscope.progress").info("网格 %s mm · %s 节点 · %s 单元", level["step_mm"], level["nodes"], level["cells"])
         fields.append(field)
     refined = len(levels) >= 3 and all(
         y["cells"] > x["cells"] for x, y in itertools.pairwise(levels)

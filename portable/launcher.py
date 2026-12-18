@@ -50,6 +50,11 @@ def self_test():
     import numpy
     import scipy
     import shapely
+    from PySide6 import QtWidgets
+    from PySide6 import __version__ as qt_version
+
+    if qt_version != "6.12.1" or not QtWidgets.QApplication:
+        raise ValueError("Qt 运行环境不符")
 
     from kelvinscope import __version__
 

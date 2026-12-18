@@ -1,0 +1,599 @@
+"""视图模型。零流百分比、未知量和未运行状态分开处理。"""
+
+from html import escape
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QHeaderView
+
+from .canvas import AQUA, BLUE, RED
+from .editor import ENGINES, ROLES, add, mode, select_pad
+
+
+def num(x, k=1):
+    return "—" if x is None else f"{x * k:.6g}"
+
+
+def xy(p):
+    return " / ".join(f"{v:.4f}" for v in p)
+
+
+def txt(x):
+    return escape(str(x)) if x not in (None, "") else "—"
+
+
+def fill(table, cols, values):
+    table.setUpdatesEnabled(False)
+    table.clear()
+    table.setRowCount(0)
+    table.setColumnCount(len(cols))
+    table.setHorizontalHeaderLabels(cols)
+    for row in values:
+        add(table, row)
+    table.resizeColumnsToContents()
+    for i in range(len(cols)):
+        table.setColumnWidth(i, max(85, min(410, table.columnWidth(i) + 14)))
+    table.setUpdatesEnabled(True)
+
+
+class Results:
+    def report(self, title, rows, desc="", page=2):
+        widget = self.properties[page]
+        widget.setHtml(
+            f'<h3 style="color:{AQUA}">{txt(title)}</h3><table width="100%" cellspacing="4">'
+            + "".join(
+                f'<tr><td style="color:#9fb6cb">{txt(k)}</td><td align="right"><b>{txt(v)}</b></td></tr>'
+                for k, v in rows
+            )
+            + '</table><p style="color:#b6ccdc">'
+            + txt(desc).replace("\n", "<br>")
+            + "</p>"
+        )
+
+    def vias(self):
+        if not (v := self.results.get("solve")):
+            return []
+        l = v["levels"][-1]
+        a = l.get("barrels", [])
+        if l.get("cases"):
+            vs = l["cases"][self.canvas.case].get("via", [])
+            return [b | i for b, i in zip(a, vs)]
+        return a
+
+    def show_values(self):
+        cv = self.canvas
+        i, j = cv.ch, cv.case
+        cfg = self.state["config"]
+        channels = cfg.get("channels", [])
+        ch = channels[i] if channels else cfg
+        title = ch.get("name", "单路")
+        info = [
+            ("模型", ENGINES[mode(cfg)]),
+            ("来源", self.state.get("source")),
+            ("铜  Ω·m", cfg.get("rho_ohm_m")),
+            ("镀层 µm", cfg.get("via_plating_um")),
+            ("网格 mm", ", ".join(map(str, cfg.get("steps_mm", [])))),
+        ]
+        if channels:
+            info.extend(
+                [
+                    ("分流电阻 Ω", ch["ohm"]),
+                    ("方向", ch.get("direction")),
+                    ("极性", ch.get("polarity")),
+                ]
+            )
+        for k, name in ROLES.items():
+            if k not in ch:
+                continue
+            for p in ch[k] if k == "sources" else [ch[k]]:
+                info.append(
+                    (
+                        name,
+                        f"{p.get('ref') or ''}.{p.get('pad', '—')}  {p.get('net', '')}",
+                    )
+                )
+        self.report(
+            title + " · 工况参数",
+            info,
+            "来源说明\n"
+            + str(cfg.get("origins", self.state.get("source")))
+            + "\n请核对方向、材料与接触假设。",
+            1,
+        )
+        for t in (self.matrix, self.mesh, self.contrib, self.ranks, self.compare_table):
+            t.setRowCount(0)
+        self.regions = []
+        self.report("未计算", [], "在工况页确认分流端、取样端及材料后，点击分析。")
+        self.report("尚无推荐", [], "使用多层差分工况执行优化。", 3)
+        if v := self.results.get("solve"):
+            last = v["levels"][-1]
+            status = {
+                "stable": "有条件通过 · 网格稳定",
+                "verified": "已通过验证 · 解析参考",
+                "review": "需要复核 · 网格或参考超差",
+            }.get(v["status"], v["status"])
+            fill(
+                self.mesh,
+                [
+                    "步长 mm",
+                    "顶点",
+                    "节点",
+                    "单元",
+                    "相邻变化 %",
+                    "跨档 %",
+                    "KCL A/A",
+                    "功率相对差",
+                ],
+                [
+                    [
+                        num(x["step_mm"]),
+                        x.get("vertices", "—"),
+                        x["nodes"],
+                        x["cells"],
+                        num(x.get("relative_change"), 100),
+                        num(x.get("span_change"), 100),
+                        num(x["max_kcl_per_a"]),
+                        num(x["power_relative_error"]),
+                    ]
+                    for x in v["levels"]
+                ],
+            )
+            desc = status
+            if "matrix" in last:
+                names = v["order"]
+                matrix = last["matrix"]
+                fill(
+                    self.matrix,
+                    ["读数 ↓   激励 →"]
+                    + [n + "  ·  对角 A/A，交叉 mA/A" for n in names],
+                    [
+                        [n]
+                        + [
+                            f"{z if k == m else z * 1000:+.7g}"
+                            for m, z in enumerate(matrix[k])
+                        ]
+                        for k, n in enumerate(names)
+                    ],
+                )
+                self.matrix.horizontalHeader().setSectionResizeMode(
+                    QHeaderView.Stretch if len(names) <= 4 else QHeaderView.Interactive
+                )
+                self.matrix.setSelectionBehavior(
+                    self.matrix.SelectionBehavior.SelectItems
+                )
+                for k, row in enumerate(matrix):
+                    self.matrix.setRowHeight(k, 36)
+                    for m, val in enumerate(row):
+                        item = self.matrix.item(k, m + 1)
+                        color = QColor(AQUA if k == m else RED if val > 0 else BLUE)
+                        color.setAlpha(
+                            40 if k == m else int(min(180, 22 + abs(val) * 3000))
+                        )
+                        item.setBackground(color)
+                        item.setTextAlignment(Qt.AlignCenter)
+                case = last["cases"][j]
+                reading = case["readings"][i]
+                pct = reading.get(
+                    "relative_error_pct",
+                    None
+                    if reading.get("relative_error") is None
+                    else reading["relative_error"] * 100,
+                )
+                err = (
+                    reading["error_ma"]
+                    if "error_ma" in reading
+                    else reading["error_a"] * 1000
+                )
+                power = case["checks"]
+                loss = power.get(
+                    "copper_power_w",
+                    sum(power.get("layer_w", {}).values()) + power.get("barrel_w", 0),
+                )
+                details = [
+                    ("实际输入 A", num(reading["actual_a"])),
+                    (
+                        "理想电压 mV",
+                        num(reading.get("ideal_raw_v", reading.get("shunt_v")), 1000),
+                    ),
+                    ("取样电压 mV", num(reading["measured_v"], 1000)),
+                    ("等效读数 A", num(reading["indicated_a"])),
+                    ("有符号误差 mA", num(err)),
+                    ("绝对误差 mA", num(abs(err))),
+                    ("相对误差 %", num(pct)),
+                    ("增益偏差 %", num(matrix[i][i] - 1, 100)),
+                    ("主要附加项", reading.get("dominant")),
+                    ("铜损 mW", num(loss, 1000)),
+                ]
+                for k, n in enumerate(names):
+                    if k != i:
+                        details.append((f"{n} → {title} mA/A", num(matrix[i][k], 1000)))
+                if a := last.get("attribution"):
+
+                    def signed(row):
+                        return sum(
+                            x * y for x, y in zip(row[i], case["actual_a"], strict=True)
+                        )
+
+                    self.regions = sorted(
+                        [(signed(r["matrix_ma_per_a"]), r) for r in a["regions"]],
+                        key=lambda x: -abs(x[0]),
+                    )
+                    fill(
+                        self.contrib,
+                        [
+                            "有符号贡献 mA",
+                            "层",
+                            "网络",
+                            "铜岛",
+                            "区域中心 X / Y mm",
+                            "单元数",
+                        ],
+                        [
+                            [
+                                num(vv),
+                                r["layer"],
+                                r["net"],
+                                r["island"],
+                                xy(r["center_mm"]),
+                                r["cells"],
+                            ]
+                            for vv, r in self.regions
+                        ],
+                    )
+                    desc += "\n有符号贡献 mA\n" + "   ".join(
+                        n + " " + num(signed(a[k + "_ma_per_a"]))
+                        for k, n in (
+                            ("copper", "铜面"),
+                            ("barrel", "孔段"),
+                            ("shunt", "分流"),
+                            ("total", "合计"),
+                        )
+                    )
+            else:
+                details = [
+                    ("输入 A", cfg.get("current_a")),
+                    ("等效电阻 mΩ", num(last["r_ohm"], 1000)),
+                    ("端口压降 mV", num(last["drop_v"], 1000)),
+                    ("铜损 mW", num(last.get("copper_power_w"), 1000)),
+                    ("解析偏差 %", num(last.get("relative_error"), 100)),
+                ]
+                if r := last.get("sampling"):
+                    details.extend(
+                        [
+                            ("等效读数 A", num(r.get("indicated_a"))),
+                            ("误差 mA", num(r.get("error_a"), 1000)),
+                        ]
+                    )
+            details.extend(
+                [
+                    ("节点 KCL A/A", num(last["max_kcl_per_a"])),
+                    ("功率相对差", num(last["power_relative_error"])),
+                    ("网格变化 %", num(last.get("relative_change"), 100)),
+                ]
+            )
+            self.report(
+                title + " · 直流结果",
+                details,
+                desc
+                + "\n"
+                + self.state.get("solved_contact", "主接触")
+                + " · 仅限离散模型",
+            )
+        if v := self.results.get("optimize"):
+            a = v["channels"][i]
+            fill(
+                self.ranks,
+                [
+                    "排名",
+                    "可信度",
+                    "最坏 mA",
+                    "改善 mA",
+                    "总移动 mm",
+                    "正端 X / Y mm",
+                    "负端 X / Y mm",
+                    "扰动 mA",
+                    "网格 mA",
+                ],
+                [
+                    [
+                        k + 1,
+                        "可试引" if q["reliable"] else "需复核",
+                        num(q["robust_ma"]),
+                        num(q["improvement_ma"]),
+                        num(q["total_move_mm"]),
+                        xy(q["plus"]["xy_mm"]),
+                        xy(q["minus"]["xy_mm"]),
+                        num(q["sensitivity_ma"]),
+                        num(q["mesh_ma"]),
+                    ]
+                    for k, q in enumerate(a["top"])
+                ],
+            )
+            g = max(0, self.contact.currentIndex())
+            details = [
+                ("原最坏 mA", num(a["baseline_ma"])),
+                ("可靠 / 总数", f"{a['reliable_pairs']} / {a['pairs']}"),
+            ]
+            if a["top"]:
+                q = a["top"][cv.rank]
+                self.ranks.selectRow(cv.rank)
+                metrics = q["metrics"]
+                if g < len(metrics):
+                    details.extend(
+                        [
+                            (
+                                "原读数 A",
+                                num(a["baseline"][g]["cases"][j]["indicated_a"]),
+                            ),
+                            ("候选读数 A", num(metrics[g]["cases"][j]["indicated_a"])),
+                            (
+                                "读数变化 mA",
+                                num(
+                                    metrics[g]["cases"][j]["indicated_a"]
+                                    - a["baseline"][g]["cases"][j]["indicated_a"],
+                                    1000,
+                                ),
+                            ),
+                            ("本工况误差 mA", num(metrics[g]["cases"][j]["error_ma"])),
+                            ("候选最坏 mA", num(q["robust_ma"])),
+                            ("预计改善 %", num(q["improvement_pct"])),
+                            (
+                                "接触组最坏范围",
+                                " – ".join(
+                                    num(x)
+                                    for x in [
+                                        min(r["worst_ma"] for r in metrics),
+                                        max(r["worst_ma"] for r in metrics),
+                                    ]
+                                ),
+                            ),
+                        ]
+                    )
+            reasons = "\n".join(
+                "、".join(f"{k} {v}" for k, v in s["counts"].items())
+                for s in a["sides"]
+            )
+            self.report(
+                a["action"],
+                details,
+                a["reason"] + "\n" + reasons + "\n局部试引，未完成实际布线或完整 DRC。",
+                3,
+            )
+        if v := self.results.get("compare"):
+            self.compared = [
+                r
+                for r in v["rows"]
+                if r["channel"] == title
+                and r["group"] == self.contact.currentIndex() + 1
+            ]
+            fields = [
+                "E0_ma",
+                "Ep_ma",
+                "Er_ma",
+                "predicted_gain_ma",
+                "actual_gain_ma",
+                "actual_gain_pct",
+                "gap_ma",
+            ]
+            fill(
+                self.compare_table,
+                [
+                    "工况",
+                    "通道",
+                    "E0 mA",
+                    "Ep mA",
+                    "Er mA",
+                    "预测改善 mA",
+                    "复算改善 mA",
+                    "改善 %",
+                    "Er−Ep mA",
+                    "结论",
+                    "预测用途",
+                ],
+                [
+                    [
+                        r["label"],
+                        title,
+                        *[num(r.get(k)) for k in fields],
+                        r["verdict"],
+                        r["prediction_scope"],
+                    ]
+                    for r in self.compared
+                ],
+            )
+            if self.compared:
+                self.compare_table.selectRow(j)
+                r = self.compared[j]
+                if cv.mode in (9, 10, 11):
+                    self.report(
+                        title + " · " + r["verdict"],
+                        [
+                            (n, num(r.get(k)))
+                            for n, k in zip(
+                                (
+                                    "原始 E0 mA",
+                                    "预测 Ep mA",
+                                    "复算 Er mA",
+                                    "预测改善 mA",
+                                    "复算改善 mA",
+                                    "复算改善 %",
+                                    "Er−Ep mA",
+                                ),
+                                fields,
+                            )
+                        ],
+                        ("网格稳定" if v["stable"] else "需要复核")
+                        + " · "
+                        + r["prediction_scope"]
+                        + "\n"
+                        + str(v["track_counts"])
+                        + "\n"
+                        + str(v["review"] or "改板独立复算，未做实板验证。"),
+                        3,
+                    )
+
+    def focus_pair(self, pts):
+        if not pts:
+            return
+        xs, ys = zip(*pts)
+        self.canvas.fit(
+            QRectF(
+                min(xs) - 1.1,
+                min(ys) - 1.1,
+                max(xs) - min(xs) + 2.2,
+                max(ys) - min(ys) + 2.2,
+            )
+        )
+
+    def candidate(self, row, *_):
+        cv = self.canvas
+        cv.rank = row
+        self.mode.setCurrentIndex(8)
+        a = self.results["optimize"]["channels"][cv.ch]
+        q = a["top"][row]
+        self.focus_pair(
+            [s["original"]["xy_mm"] for s in a["sides"] if s["original"].get("xy_mm")]
+            + [q[k]["xy_mm"] for k in ("plus", "minus")]
+        )
+        self.right.setCurrentIndex(3)
+        self.show_values()
+
+    def matrix_pick(self, i, j):
+        if j == 0:
+            return
+        self.channel.setCurrentIndex(i)
+        self.canvas.excite = j - 1
+        self.mode.setCurrentIndex(3)
+        self.highlight()
+        self.note(
+            "激励 "
+            + self.channel.itemText(j - 1)
+            + " → 读数 "
+            + self.channel.itemText(i)
+        )
+
+    def highlight(self):
+        cv = self.canvas
+        c = self.state["config"].get("channels")
+        cv.nets = set()
+        if c and cv.mode == 3:
+            for i in (cv.ch, cv.excite):
+                for role in ROLES:
+                    obj = c[i].get(role)
+                    for spec in obj if isinstance(obj, list) else [obj]:
+                        if p := select_pad(self.board, spec):
+                            cv.nets.add(p["net"])
+        cv.update()
+
+    def select(self, obj, locate=False):
+        if self.pick:
+            if "num" in obj:
+                self.pick.assign(obj)
+                self.end_pick()
+            return
+        cv = self.canvas
+        cv.selected = obj
+        cv.update()
+        info = []
+        details = ""
+        if "ref" in obj and "num" not in obj:
+            info = [
+                ("位号", obj["ref"]),
+                ("型号", obj.get("part")),
+                ("封装", obj.get("footprint")),
+                ("阻值 Ω", obj.get("resistance_ohm")),
+            ]
+            details = "引脚   /   网络\n" + "\n".join(
+                str(p["num"]) + "     " + p["net"]
+                for p in self.board["pads"]
+                if p["component"] == obj["id"]
+            )
+        if "num" in obj:
+            info += [("焊盘", obj["num"])]
+            for v, _, r in cv.paths["primitives"]:
+                if v["id"] == obj["id"]:
+                    info.append(("XY 包围框 mm", f"{r.width():.4f} × {r.height():.4f}"))
+            roles = []
+            volts = None
+            for i, x in enumerate(self.state["config"].get("channels", [])):
+                for key, role in ROLES.items():
+                    value = x.get(key)
+                    for spec in value if isinstance(value, list) else [value]:
+                        if select_pad(self.board, spec) is obj:
+                            roles.append(x["name"] + " · " + role)
+                            if (
+                                key in ("sense_plus", "sense_minus")
+                                and "solve" in self.results
+                            ):
+                                r = self.results["solve"]["levels"][-1]["cases"][
+                                    cv.case
+                                ]["readings"][i]
+                                volts = (
+                                    r.get("plus_v", r.get("positive_v"))
+                                    if key == "sense_plus"
+                                    else r.get("minus_v", r.get("negative_v"))
+                                )
+            info.extend(
+                [
+                    ("取样角色", " / ".join(roles)),
+                    (
+                        "取样电位 mV",
+                        num(volts, 1000) if volts is not None else "未计算",
+                    ),
+                ]
+            )
+        if "hole_mm" in obj:
+            info.extend(
+                [("孔径 mm", num(obj["hole_mm"])), ("外径 mm", num(obj["diameter_mm"]))]
+            )
+            details = (
+                "\n".join(
+                    f"L{v['from_layer']} → L{v['to_layer']}   {v['current_a']:.5g} A   {v['drop_v'] * 1e6:.5g} µV"
+                    for v in self.vias()
+                    if v["id"] == obj["id"]
+                )
+                or "孔电流与压降未计算"
+            )
+        ids = (
+            [v["id"] for v in self.board["islands"] if obj["id"] in v["members"]]
+            if "region" not in obj
+            else [obj["id"]]
+        )
+        if ids:
+            info += [
+                ("铜岛", str(ids)),
+                (
+                    "导电区",
+                    str(sorted({self.board["islands"][k]["region"] for k in ids})),
+                ),
+            ]
+        for k, n in (
+            ("layer", "层"),
+            ("layers", "层"),
+            ("net", "网络"),
+            ("angle", "旋转 °"),
+            ("width_mm", "线宽 mm"),
+            ("area_mm2", "面积 mm²"),
+        ):
+            if k in obj and obj[k] is not None:
+                info.append((n, obj[k]))
+        if "center_mm" in obj:
+            info.append(("中心 mm", xy(obj["center_mm"])))
+            if locate:
+                cv.focus(obj["center_mm"], 10)
+        elif locate:
+            for v, _, r in cv.paths["islands" if "region" in obj else "primitives"]:
+                if v is obj:
+                    cv.fit(r.adjusted(-1, -1, 1, 1))
+                    break
+        self.report(
+            cv.describe(obj), info, details + "\n" + str(obj.get("source", "")), 0
+        )
+        self.right.setCurrentIndex(0)
+        for w, key in ((self.components, "ref"), (self.networks, "net")):
+            if obj.get(key):
+                items = w.findItems(obj[key], Qt.MatchExactly)
+                for item in items:
+                    if item.column() == 0:
+                        w.selectRow(item.row())
+                        break

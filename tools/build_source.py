@@ -9,6 +9,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "README.md",
+    "KelvinScope.cmd",
+    "docs/桌面使用说明.md",
+    "docs/批量核验.md",
     "CHANGELOG.md",
     "pyproject.toml",
     ".gitignore",

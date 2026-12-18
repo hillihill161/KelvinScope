@@ -1,6 +1,14 @@
 # KelvinScope
 
-KelvinScope 0.6.1 离线读取嘉立创 EDA 专业版 `.eprj3` 文件夹工程，重建铜箔几何并分析直流电流采样误差。
+KelvinScope 0.7.2 离线读取嘉立创 EDA 专业版 `.eprj3` 文件夹工程，重建铜箔几何并分析直流电流采样误差。
+
+## Windows 桌面版
+
+完整解压 Windows x64 本地测试包，双击 `KelvinScope.cmd`。欢迎页选择第三个示例，等待求解完成，选择 5 A 工况，依次点击 **优化**、**对比** 和 **导出**。三组公开示例均在本机计算。原始工程只读，Ctrl+S 将配置与结果保存成独立的 `.kscope` 文件。恢复时仍需原始工程和对应外部凭据。
+
+开发版完成下方安装后，在项目目录双击同名脚本，或运行 `.\.venv\Scripts\python.exe -B -X utf8 -m kelvinscope.gui`。已有独立 Python 环境也可通过 `python -m pip install -e ".[desktop]"` 安装。桌面模块使用 PySide6 Essentials 和 Qt 原生画布，求解及改板复算由独立进程调用原 CLI。命令行基础安装仍可独立使用。
+
+详见[桌面使用说明](docs/桌面使用说明.md)和[交付与复现](docs/交付与复现.md)。本版支持单层 FVM、多层 FEM、双通道响应矩阵和差分误差归因。推荐只表示模型条件下的局部试引。完整布线、DRC 与实板测量需另行核验。项目、截图及报告可能包含私人设计与本机路径。
 
 ## 工程支持范围
 
@@ -44,6 +52,16 @@ python -m venv .venv
 
 输出目录须为新的空目录。`compare` 的完整调用及输入校验由演示执行，结果包含 JSON、CSV、场图和离线 HTML。
 
+## 批量核验
+
+在项目目录运行下例。清单和第三方工程由用户单独保管，不随候选包提供。
+
+```powershell
+.\.venv\Scripts\kelvinscope.exe batch --manifest ..\samples\github_eprj3\inventory.json --output runs\dev-01 --workers 2 --timeout 900
+```
+
+仅处理显式标为 development 的记录。中断后用原参数追加 `--resume`。查看输出中的 `真实工程批量测试报告.html`。阶段、证据和状态说明见[批量核验](docs/批量核验.md)。没有明确工况时只列缺项，不会自动设置实际电流或材料。
+
 ## 差分模型的局部网格复核
 
 默认仍按 `steps_mm` 逐档重新剖分。需要复核接触区附近的敏感结果时，可在差分配置中增加 `adaptive_vertices`，从最后一档背景网格开始局部加密。下面的设定适用于随附的改线试片。
@@ -67,7 +85,7 @@ python -m venv .venv
 
 默认测试只读取仓库自带资料。历史私有回归另行显式启用，缺少资料时立即失败。浏览器故障回归、离线 wheel 安装、源码候选包及便携包的构建方法见[交付与复现](docs/交付与复现.md)。
 
-便携包内含 CPython 和 NumPy、SciPy、Shapely，解压后运行 `SELF-TEST.cmd` 或 `RUN-DEMO.cmd`。便携包仅支持 Windows x64。`.eprj2` 导入仍需本机 EDA 客户端及 Gerber 校验依赖，便携演示包只提供离线 `.eprj3` 链路。
+便携包内含 CPython、Qt、NumPy、SciPy、Shapely，解压后运行 `SELF-TEST.cmd` 自检，双击 `KelvinScope.cmd` 启动 GUI 或另用 `RUN-DEMO.cmd` 生成报告。便携包仅支持 Windows x64。`.eprj2` 导入仍需本机 EDA 客户端及 Gerber 校验依赖，便携演示包只提供离线 `.eprj3` 链路。
 
 ## 验证边界
 
