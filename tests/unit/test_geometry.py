@@ -237,3 +237,87 @@ def test_pour_calibrates_and_cuts_hole(factory, factor):
 def test_invalid_geometry_not_used(factory, r):
     b = board(factory([head(), r]))
     assert not b["islands"] and any(d["level"] != "info" for d in b["diagnostics"])
+
+
+@pytest.mark.parametrize("angle", [0, 90, 180, 270])
+@pytest.mark.parametrize("side", [1, 2])
+def test_polygon_pad_uses_footprint_coordinates_and_preserves_hole(factory, angle, side):
+    # POLYGON 焊盘 path 坐标已在封装坐标系内（围绕 centerX=100, centerY=50），
+    # 不得叠加 local.apply 造成二次平移；金属化钻孔仍按 centerX/centerY 定位并被焊盘完整包含。
+    poly_path = [80, 30, "L", 120, 30, 120, 70, 80, 70, 80, 30]
+    rows = [
+        head("FOOTPRINT", "fp"),
+        record(
+            "PAD",
+            "p1",
+            {
+                "num": "1",
+                "netName": "",
+                "layerId": 12,
+                "centerX": 100,
+                "centerY": 50,
+                "padAngle": 90,
+                "padOffsetX": 0,
+                "padOffsetY": 0,
+                "relativeAngle": 0,
+                "plated": True,
+                "hole": {"holeType": "ROUND", "width": 16, "height": 16},
+                "defaultPad": {"padType": "POLYGON", "path": poly_path},
+                "specialPad": [],
+            },
+        ),
+        record(
+            "PAD",
+            "p2",
+            {
+                "num": "2",
+                "netName": "",
+                "layerId": 1,
+                "centerX": -60,
+                "centerY": 50,
+                "padAngle": 0,
+                "padOffsetX": 0,
+                "padOffsetY": 0,
+                "relativeAngle": 0,
+                "plated": False,
+                "hole": {"holeType": "ROUND", "width": 0, "height": 0},
+                "defaultPad": {"padType": "RECT", "width": 20, "height": 30, "radius": 0},
+                "specialPad": [],
+            },
+        ),
+        head(),
+        record("COMPONENT", "c1", {"layerId": side, "x": 300, "y": 200, "angle": angle}),
+        record("ATTR", "a1", {"parentId": "c1", "key": "Designator", "value": "J1"}),
+        record("ATTR", "a2", {"parentId": "c1", "key": "Footprint", "value": "fp"}),
+        record("PAD_NET", ["PAD_NET", "c1", "1", "p1"], {"padNet": "VBUS"}),
+        record("PAD_NET", ["PAD_NET", "c1", "2", "p2"], {"padNet": "CC1"}),
+    ]
+    b = board(factory(rows))
+    assert not b["blocked"]
+    p1 = next(p for p in b["pads"] if p["num"] == "1")
+    p2 = next(p for p in b["pads"] if p["num"] == "2")
+    a = math.radians(angle)
+    lx1, ly1 = 100, (50 if side == 1 else -50)
+    expected1 = [
+        (300 + lx1 * math.cos(a) - ly1 * math.sin(a)) * MIL,
+        (200 + lx1 * math.sin(a) + ly1 * math.cos(a)) * MIL,
+    ]
+    lx2, ly2 = -60, (50 if side == 1 else -50)
+    expected2 = [
+        (300 + lx2 * math.cos(a) - ly2 * math.sin(a)) * MIL,
+        (200 + lx2 * math.sin(a) + ly2 * math.cos(a)) * MIL,
+    ]
+    assert p1["center_mm"] == pytest.approx(expected1)
+    assert p2["center_mm"] == pytest.approx(expected2)
+    vbus_islands = [isl for isl in b["islands"] if isl["net"] == "VBUS"]
+    cc1_islands = [isl for isl in b["islands"] if isl["net"] == "CC1"]
+    assert len(vbus_islands) == 2 and len(cc1_islands) == 1
+    for isl in vbus_islands:
+        assert [isl["geometry"].centroid.x, isl["geometry"].centroid.y] == pytest.approx(
+            expected1, abs=1e-5
+        )
+    assert [
+        cc1_islands[0]["geometry"].centroid.x,
+        cc1_islands[0]["geometry"].centroid.y,
+    ] == pytest.approx(expected2, abs=1e-5)
+    assert len(b["links"]) == 1 and sorted(b["links"][0]["layers"]) == [1, 2]

@@ -126,6 +126,7 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
                     ):
                         raise ValueError(f"项目 wheel 包含非白名单文件 {info.filename}")
                     add_file(out, manifest, "app/" + info.filename, wheel.read(info))
+        add_file(out, manifest, "LICENSE", (ROOT / "LICENSE").read_bytes())
         add_file(
             out,
             manifest,
@@ -156,7 +157,7 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
             "RUN-DEMO.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --demo --open\r\nif errorlevel 1 pause\r\n',
             "RUN-CLI.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" %*\r\n',
             "SELF-TEST.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --self-test\r\n',
-            "README.txt": f"KelvinScope {VERSION} · 解压到可写目录后，双击 KelvinScope.cmd 进入桌面工作区。F1 查看说明，RUN-DEMO.cmd 可另行生成公开示例报告。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。项目公开许可尚待确认，本地包不应外发。\r\n",
+            "README.txt": f"KelvinScope {VERSION} · 解压到可写目录后，双击 KelvinScope.cmd 进入桌面工作区。F1 查看说明，RUN-DEMO.cmd 可另行生成公开示例报告。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。KelvinScope 本体采用 MIT 许可证（见 LICENSE），内置运行时与第三方依赖许可见 app/THIRD-PARTY-NOTICES.md。\r\n",
         }.items():
             add_file(out, manifest, filename, text.encode("utf8"))
         out.writestr(

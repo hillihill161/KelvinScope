@@ -1,5 +1,23 @@
 # KelvinScope 更新记录
 
+## 0.8.0 · 2026-12-18
+
+### 阶段 1 · 大板无损性能治理与批量资源护栏
+- 重构阶段 C（`connectivity.py`）连通性与构面生命周期：按 `2*GRID` 包围盒分簇执行钻孔与铜面并集，及时释放 `PreparedGeometry`，按铜层独立构建 C4/C5 空间索引，以按层最近邻索引替换 C6 开路缺口扫描；保持 `GRID = 1e-8 mm` 几何精度与 FOC R02 281 铜岛 `0.0 mm²` 对称差及数值 `0.0` 最大绝对差。
+- 修正走线跨孔弦处 GEOS 量化顶点（`<= 0.5*GRID`）引发的孔壁 `BAD_BARREL` 误报，真实孔壁缺口保持阻断。
+- 批量核验暴露阶段 C 六个子阶段耗时与内存高水位检查点，新增 `--max-memory-mib` 软告警阈值与 `--large-pcb-mib` / `--large-pcb-records` 多并发自动降串行护栏。
+
+### 阶段 2 · 分层采样链拓扑识别、冲突告警与非电阻传感分类
+- 新增离线符号引脚名提取（`board.symbol_pins`）；升级 `chains.py` 为 5 类显式拓扑分层识别（`half_bridge_direct_differential`、`bus_differential_analog`、`digital_current_monitor`、`opamp_feedback_review`、`control_loop_non_sampling`），支持 4 端 Kelvin 分流、并联分流及严格全邻接审计的 1 跳无源串阻/RC 滤波穿透；`candidate()` 保持严格 fail-closed 门禁。
+- 新增 `VALUE_PART_CONFLICT` 阻值/料号冲突告警、`non_shunt_sensors` + `NON_SHUNT_SENSING`（霍尔/磁隔离与集成电流检测驱动 IC 显式分类提示），以及受控小电流入口 `max_shunt_ohm` / `small_current_mode`（默认 `<= 0.1 Ω` 阈值不变）。
+
+### 阶段 3 · 工程治理、隔离重铺定量闭环、许可证与 CI 门禁
+- 精确化 `chains.py` 的 I²C/SPI 数字总线主机候选筛选（新增 `_is_bus_host`），排除带 `ADDR`/小封装 `A0+A1` 地址脚的独立从机 ADC、GPIO 扩展器、温感/EEPROM 与同总线监测芯片，同时保留独立 ADC 作为模拟输出合法接收端。
+- 修复 `board.py` 中 `padType == "POLYGON"` 焊盘叠加 `local.apply` 导致二次平移的几何缺陷（经真实 4 层 Gerber 对照验证），金属化钻孔偏移与包络检查保持不变。
+- 核查 `editVersion = 4.1.128` 标定边界：当前仅具备 `4.1.126` 制造层标定环境，保留 `board.py` 与 `proof.py` 对 `4.1.128` 等未标定版本的安全阻断并补充回归单测。
+- 完成 MIT 许可外部开源工程 `KS-GH-019` 隔离副本同版重铺、4 层 Gerber 覆铜凭据复验及 `assumption` 假设工况端到端定量求解与 CLI/GUI 一致性核验（无实板物理测量校准）。
+- 新增项目级 MIT `LICENSE` 与 `pyproject.toml` 许可元数据，更新源码包与便携包清单；新增哈希锁定 `requirements-lint.lock`，将 `ruff check src tests` 与 `0.8.0` wheel 校验纳入 CI。
+
 ## 0.7.2 · 2026-12-18
 
 - 增加离线批量核验命令、逐工程隔离、阶段检查点、取消和续跑，以及带筛选和前后对照的 HTML、JSON、CSV。默认只分析 development，外部样本独立启用。

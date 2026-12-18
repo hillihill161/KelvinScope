@@ -709,7 +709,7 @@ def test_stage_d_non_shunt_conflict_and_stratified_review(tmp_path):
         "temp_bytes": 0,
         "diagnostics": [],
         "pcbs": [row],
-        "version": "0.7.2",
+        "version": "0.8.0",
     }
     state = recognition(board, row, item, {}, {"files": {"a.eprj3": "1"}})
     row["stages"]["D"] = state

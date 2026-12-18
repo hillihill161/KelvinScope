@@ -19,6 +19,11 @@ def test_source_package_manifest_and_exclusions(tmp_path):
     assert "tools/public_demo.py" in files
     assert "tools/dc_overview.html" in files
     assert "tools/fem_overview.html" in files
+    assert files["LICENSE"] == (ROOT / "LICENSE").read_bytes()
+    assert (
+        files["requirements-lint.lock"]
+        == (ROOT / "requirements-lint.lock").read_bytes()
+    )
     assert files["tools/LICENSE.APACHE"] == (ROOT / "tools/LICENSE.APACHE").read_bytes()
     assert "examples/fem/K01-Bar/K01-Bar.eprj3" in files
     assert all(not ({".venv", ".work", "outputs", "__pycache__"} & set(name.split("/"))) for name in files)

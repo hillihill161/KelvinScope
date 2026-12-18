@@ -59,6 +59,7 @@ def test_later_obstacle_and_unknown_version(factory):
     assert not analyze(factory(rows))["pcbs"][0]["blocked"]
     for bad in [
         rows + [record("VIA", "removed", None, 8)],
+        [head().replace("4.1.126", "4.1.128"), *rows[1:]],
         [head().replace("4.1.126", "9.0.0"), *rows[1:]],
     ]:
         b = analyze(factory(bad))["pcbs"][0]
@@ -67,6 +68,8 @@ def test_later_obstacle_and_unknown_version(factory):
             and not b["islands"]
             and any(x["code"] == "BAD_POURED" for x in b["diagnostics"])
         )
+    b128 = analyze(factory([head().replace("4.1.126", "4.1.128"), *rows[1:]]))["pcbs"][0]
+    assert any(x["code"] == "OTHER_VERSION" for x in b128["diagnostics"])
 
 
 def test_pad_layer_and_config_target(factory):

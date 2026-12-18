@@ -24,10 +24,13 @@ def test_release_version_matches_build_and_cli(capsys):
 
     project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]
     assert VERSION == project["version"] == __version__
+    assert project.get("license") == "MIT"
+    assert (ROOT / "LICENSE").is_file()
     assert __version__ in (ROOT / "CHANGELOG.md").read_text("utf8")
-    assert f"kelvinscope-{VERSION}-py3-none-any.whl" in (
-        ROOT / ".github/workflows/ci.yml"
-    ).read_text("utf8")
+    ci_text = (ROOT / ".github/workflows/ci.yml").read_text("utf8")
+    assert f"kelvinscope-{VERSION}-py3-none-any.whl" in ci_text
+    assert "requirements-lint.lock" in ci_text
+    assert "ruff check src tests" in ci_text
     with pytest.raises(SystemExit) as exit_info:
         main(["--version"])
     assert exit_info.value.code == 0

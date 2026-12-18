@@ -634,3 +634,240 @@ def test_parallel_shunts_and_multi_channel_diff_pin_pairing():
     assert "并联分流器等效阻值与均流待人工确认" in par["missing_inputs"]
     assert len(by_amp["U_MULTI"]) == 2
     assert {c["shunt"] for c in by_amp["U_MULTI"]} == {"R_CH1", "R_CH2"}
+
+
+def test_digital_bus_host_filtering_i2c_and_spi_excludes_slave_peripherals():
+    # I²C 场景：真实主控（含内置 ADC 描述的 MCU + 8 脚小 MCU）应保留；
+    # 带 ADDR 的 10 脚 I²C 从机 ADC、带 A0/A1 的 16 脚从机 ADC、带 IO0..7+A0/A1 的 GPIO 扩展器、
+    # 8 脚温感/EEPROM、同总线第二颗电流监测芯片均应从 host_candidates 排除。
+    comps = [
+        _mk_comp("R1", part="SHUNT-20mR", value="20mΩ", footprint="R1206", desc="采样电阻", pin_names={"1": "1", "2": "2"}),
+        _mk_comp(
+            "U_MON",
+            part="MON_I2C",
+            desc="电流分流监测器",
+            pin_names={"1": "IN+", "2": "IN-", "3": "SDA", "4": "SCL", "5": "A0", "6": "A1", "7": "GND"},
+        ),
+        _mk_comp(
+            "U_MON2",
+            part="MON_I2C_2",
+            desc="电流分流监测器",
+            pin_names={"1": "IN+", "2": "IN-", "3": "SDA", "4": "SCL", "5": "A0", "6": "A1", "7": "GND"},
+        ),
+        _mk_comp(
+            "U_MCU_MAIN",
+            part="CTRL32",
+            desc="32-bit MCU with 12-bit ADC",
+            pin_names={
+                "1": "PA0",
+                "2": "PB6",
+                "3": "PB7",
+                "4": "NRST",
+                "5": "SWDIO",
+                "6": "VDD",
+                "7": "GND",
+            },
+        ),
+        _mk_comp(
+            "U_MCU_TINY",
+            part="TINY8",
+            desc="",
+            pin_names={"1": "PA0", "2": "PA1", "3": "PA2", "4": "NRST", "5": "SWDIO", "6": "VDD", "7": "GND", "8": "PA3"},
+        ),
+        _mk_comp(
+            "U_MCU_A0A1",
+            part="MEGA328",
+            desc="8-bit MCU",
+            pin_names={"1": "A0", "2": "A1", "3": "A2", "4": "SDA", "5": "SCL", "6": "VCC", "7": "GND"},
+        ),
+        _mk_comp(
+            "U_SLAVE_ADC10",
+            part="EXT_ADC_10",
+            desc="16-bit I2C 模数转换器 ADC",
+            pin_names={
+                "1": "ADDR",
+                "2": "ALERT",
+                "3": "GND",
+                "4": "AIN0",
+                "5": "AIN1",
+                "6": "AIN2",
+                "7": "AIN3",
+                "8": "VDD",
+                "9": "SDA",
+                "10": "SCL",
+            },
+        ),
+        _mk_comp(
+            "U_SLAVE_ADC16",
+            part="EXT_ADC_16",
+            desc="8通道采样模数转换器",
+            pin_names={
+                **{str(i): f"CH{i - 1}" for i in range(1, 9)},
+                "9": "GND",
+                "10": "VREF",
+                "11": "A0",
+                "12": "A1",
+                "13": "SDA",
+                "14": "SCL",
+                "15": "VDD",
+                "16": "COM",
+            },
+        ),
+        _mk_comp(
+            "U_IO_EXP",
+            part="EXP16",
+            desc="",
+            pin_names={
+                **{str(i): f"IO{i - 1}" for i in range(1, 13)},
+                "13": "A0",
+                "14": "A1",
+                "15": "A2",
+                "16": "SDA",
+                "17": "SCL",
+                "18": "INT",
+                "19": "VDD",
+                "20": "GND",
+            },
+        ),
+        _mk_comp(
+            "U_TEMP",
+            part="TEMP_SNS",
+            desc="温度传感器",
+            pin_names={"1": "SDA", "2": "SCL", "3": "ALERT", "4": "GND", "5": "A2", "6": "A1", "7": "A0", "8": "VDD"},
+        ),
+        # SPI 场景：真实 MCU 保留，16 脚无 ADDR 独立 SPI 从机 ADC 排除
+        _mk_comp("R2", part="SHUNT-10mR", value="10mΩ", footprint="R1206", desc="采样电阻", pin_names={"1": "1", "2": "2"}),
+        _mk_comp(
+            "U_SPI_MON",
+            part="MON_SPI",
+            desc="SPI 电流监测器",
+            pin_names={"1": "IN+", "2": "IN-", "3": "SCLK", "4": "MOSI", "5": "MISO", "6": "CS", "7": "GND"},
+        ),
+        _mk_comp(
+            "U_SPI_MCU",
+            part="SPI_HOST",
+            desc="",
+            pin_names={"1": "PA4", "2": "PA5", "3": "PA6", "4": "PA7", "5": "SWDIO", "6": "SWCLK", "7": "VDD", "8": "GND"},
+        ),
+        _mk_comp(
+            "U_SPI_ADC",
+            part="EXT_SPI_ADC",
+            desc="16-bit SAR ADC",
+            pin_names={
+                **{str(i): f"AIN{i - 1}" for i in range(1, 9)},
+                "9": "SCLK",
+                "10": "DIN",
+                "11": "DOUT",
+                "12": "CS",
+                "13": "REF",
+                "14": "AVDD",
+                "15": "DVDD",
+                "16": "GND",
+            },
+        ),
+    ]
+    pads = [
+        {"ref": "R1", "num": "1", "net": "SH1_P"},
+        {"ref": "R1", "num": "2", "net": "SH1_N"},
+        {"ref": "U_MON", "num": "1", "net": "SH1_P"},
+        {"ref": "U_MON", "num": "2", "net": "SH1_N"},
+        {"ref": "U_MON", "num": "3", "net": "I2C_SDA"},
+        {"ref": "U_MON", "num": "4", "net": "I2C_SCL"},
+        {"ref": "U_MON", "num": "5", "net": "GND"},
+        {"ref": "U_MON", "num": "6", "net": "GND"},
+        {"ref": "U_MON", "num": "7", "net": "GND"},
+        {"ref": "U_MON2", "num": "3", "net": "I2C_SDA"},
+        {"ref": "U_MON2", "num": "4", "net": "I2C_SCL"},
+        {"ref": "U_MON2", "num": "7", "net": "GND"},
+        {"ref": "U_MCU_MAIN", "num": "2", "net": "I2C_SCL"},
+        {"ref": "U_MCU_MAIN", "num": "3", "net": "I2C_SDA"},
+        {"ref": "U_MCU_MAIN", "num": "7", "net": "GND"},
+        {"ref": "U_MCU_TINY", "num": "1", "net": "I2C_SDA"},
+        {"ref": "U_MCU_TINY", "num": "2", "net": "I2C_SCL"},
+        {"ref": "U_MCU_TINY", "num": "7", "net": "GND"},
+        {"ref": "U_MCU_A0A1", "num": "4", "net": "I2C_SDA"},
+        {"ref": "U_MCU_A0A1", "num": "5", "net": "I2C_SCL"},
+        {"ref": "U_MCU_A0A1", "num": "7", "net": "GND"},
+        {"ref": "U_SLAVE_ADC10", "num": "9", "net": "I2C_SDA"},
+        {"ref": "U_SLAVE_ADC10", "num": "10", "net": "I2C_SCL"},
+        {"ref": "U_SLAVE_ADC10", "num": "3", "net": "GND"},
+        {"ref": "U_SLAVE_ADC16", "num": "13", "net": "I2C_SDA"},
+        {"ref": "U_SLAVE_ADC16", "num": "14", "net": "I2C_SCL"},
+        {"ref": "U_SLAVE_ADC16", "num": "9", "net": "GND"},
+        {"ref": "U_IO_EXP", "num": "16", "net": "I2C_SDA"},
+        {"ref": "U_IO_EXP", "num": "17", "net": "I2C_SCL"},
+        {"ref": "U_IO_EXP", "num": "20", "net": "GND"},
+        {"ref": "U_TEMP", "num": "1", "net": "I2C_SDA"},
+        {"ref": "U_TEMP", "num": "2", "net": "I2C_SCL"},
+        {"ref": "U_TEMP", "num": "4", "net": "GND"},
+        {"ref": "R2", "num": "1", "net": "SH2_P"},
+        {"ref": "R2", "num": "2", "net": "SH2_N"},
+        {"ref": "U_SPI_MON", "num": "1", "net": "SH2_P"},
+        {"ref": "U_SPI_MON", "num": "2", "net": "SH2_N"},
+        {"ref": "U_SPI_MON", "num": "3", "net": "SPI_SCK"},
+        {"ref": "U_SPI_MON", "num": "4", "net": "SPI_MOSI"},
+        {"ref": "U_SPI_MON", "num": "5", "net": "SPI_MISO"},
+        {"ref": "U_SPI_MON", "num": "6", "net": "SPI_CS"},
+        {"ref": "U_SPI_MON", "num": "7", "net": "GND"},
+        {"ref": "U_SPI_MCU", "num": "1", "net": "SPI_CS"},
+        {"ref": "U_SPI_MCU", "num": "2", "net": "SPI_SCK"},
+        {"ref": "U_SPI_MCU", "num": "3", "net": "SPI_MISO"},
+        {"ref": "U_SPI_MCU", "num": "4", "net": "SPI_MOSI"},
+        {"ref": "U_SPI_MCU", "num": "8", "net": "GND"},
+        {"ref": "U_SPI_ADC", "num": "9", "net": "SPI_SCK"},
+        {"ref": "U_SPI_ADC", "num": "10", "net": "SPI_MOSI"},
+        {"ref": "U_SPI_ADC", "num": "11", "net": "SPI_MISO"},
+        {"ref": "U_SPI_ADC", "num": "12", "net": "SPI_CS"},
+        {"ref": "U_SPI_ADC", "num": "16", "net": "GND"},
+    ]
+    res = identify_board(_mk_board(comps, pads))
+    by_amp = {c["amp"]: c for c in res["channels"]}
+    i2c_hosts = [h["ref"] for h in by_amp["U_MON"]["evidence_chain"]["bus"]["host_candidates"]]
+    assert i2c_hosts == ["U_MCU_A0A1", "U_MCU_MAIN", "U_MCU_TINY"]
+    assert by_amp["U_MON"]["needs_confirmation"] is True
+    spi_hosts = [h["ref"] for h in by_amp["U_SPI_MON"]["evidence_chain"]["bus"]["host_candidates"]]
+    assert spi_hosts == ["U_SPI_MCU"]
+
+
+def test_standalone_i2c_adc_remains_valid_analog_receiver():
+    # 独立带 ADDR 的 I²C 从机 ADC 不能做总线主机，但仍必须作为模拟采样输出接收端被识别。
+    comps = [
+        _mk_comp("R1", part="SHUNT-5mR", value="5mΩ", footprint="R2512", desc="采样电阻", pin_names={"1": "1", "2": "2"}),
+        _mk_comp("U_CSA", part="CSA_ANALOG", desc="电流感测放大器", pin_names={"1": "IN+", "2": "IN-", "3": "OUT", "4": "GND"}),
+        _mk_comp(
+            "U_EXT_ADC",
+            part="EXT_ADC_10",
+            desc="16-bit I2C 模数转换器 ADC",
+            pin_names={
+                "1": "ADDR",
+                "2": "GND",
+                "3": "AIN0",
+                "4": "AIN1",
+                "5": "SDA",
+                "6": "SCL",
+                "7": "VDD",
+            },
+        ),
+    ]
+    pads = [
+        {"ref": "R1", "num": "1", "net": "BUS_IN"},
+        {"ref": "R1", "num": "2", "net": "BUS_OUT"},
+        {"ref": "U_CSA", "num": "1", "net": "BUS_IN"},
+        {"ref": "U_CSA", "num": "2", "net": "BUS_OUT"},
+        {"ref": "U_CSA", "num": "3", "net": "ISENSE_OUT"},
+        {"ref": "U_CSA", "num": "4", "net": "GND"},
+        {"ref": "U_EXT_ADC", "num": "1", "net": "GND"},
+        {"ref": "U_EXT_ADC", "num": "2", "net": "GND"},
+        {"ref": "U_EXT_ADC", "num": "3", "net": "ISENSE_OUT"},
+        {"ref": "U_EXT_ADC", "num": "4", "net": ""},
+        {"ref": "U_EXT_ADC", "num": "5", "net": "I2C_SDA"},
+        {"ref": "U_EXT_ADC", "num": "6", "net": "I2C_SCL"},
+        {"ref": "U_EXT_ADC", "num": "7", "net": "V33"},
+    ]
+    res = identify_board(_mk_board(comps, pads))
+    assert len(res["channels"]) == 1
+    ch = res["channels"][0]
+    assert ch["topology"] == "bus_differential_analog"
+    assert ch["output_type"] == "analog_adc"
+    assert ch["adc"]["ref"] == "U_EXT_ADC"
+    assert ch["adc"]["pad"] == "3"

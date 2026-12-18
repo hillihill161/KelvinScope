@@ -558,8 +558,13 @@ class Builder:
         copper = []
         for i in layers:
             spec = shapes.get(i, default)
-            g = pose.apply(
-                local.apply(pad_shape(spec, relative_radius=self.legacy_pads))
+            shape = pad_shape(spec, relative_radius=self.legacy_pads)
+            # EasyEDA Pro 的 POLYGON 焊盘路径点已位于所属封装/板文档坐标系中，
+            # 不应再叠加焊盘自身的 centerX/centerY/padAngle 平移旋转；钻孔仍按局部原点偏移。
+            g = (
+                pose.apply(shape)
+                if spec.get("padType") == "POLYGON"
+                else pose.apply(local.apply(shape))
             )
             if drill_only:
                 if not (

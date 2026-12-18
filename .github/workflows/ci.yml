@@ -24,14 +24,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -m pip install --require-hashes -r requirements-build.lock
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m pip install --require-hashes -r requirements-lint.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -m pip wheel --no-deps --no-build-isolation . -w dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./.venv/Scripts/python.exe -m pip install --no-index --no-deps dist/kelvinscope-0.7.2-py3-none-any.whl
+          ./.venv/Scripts/python.exe -m pip install --no-index --no-deps dist/kelvinscope-0.8.0-py3-none-any.whl
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -m pip check
-      - name: Test installed product and public examples
+      - name: Lint and test installed product and public examples
         run: |
           Set-Location $env:KS_PROJECT
+          ./.venv/Scripts/python.exe -m ruff check src tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -c "from pathlib import Path; import kelvinscope; p=Path(kelvinscope.__file__); print(p); assert 'site-packages' in p.parts"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -B -X utf8 -m pytest -q --fail-on-skip

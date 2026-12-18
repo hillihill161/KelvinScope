@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
+    "LICENSE",
     "README.md",
     "KelvinScope.cmd",
     "docs/桌面使用说明.md",
@@ -17,6 +18,7 @@ FILES = (
     ".gitignore",
     "requirements-win-amd64-cp314.lock",
     "requirements-build.lock",
+    "requirements-lint.lock",
     "docs/交付与复现.md",
     "portable/launcher.py",
     "portable/requirements-runtime.lock",

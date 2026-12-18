@@ -100,6 +100,31 @@ _MCU_OR_ADC_RE = re.compile(
     re.IGNORECASE,
 )
 
+_MCU_HOST_RE = re.compile(
+    r"\b(?:MCU|MPU|CPU|SoC|FPGA|DSP)\b|微控制器|单片机|处理器|主控",
+    re.IGNORECASE,
+)
+
+_PERIPHERAL_ADC_RE = re.compile(
+    r"\b(?:ADC|DAC)\b|模数转换器|数模转换器|analog[- ]?to[- ]?digital",
+    re.IGNORECASE,
+)
+
+_SLAVE_PERIPHERAL_RE = re.compile(
+    r"(?:I/?O|GPIO|port)[- ]?expander|I/?O\s*扩展|GPIO\s*扩展|\bEEPROM\b"
+    r"|温度传感器|temp(?:erature)?[- ]?sensor|实时时钟|\bRTC\b",
+    re.IGNORECASE,
+)
+
+_SLAVE_ADDR_PIN_RE = re.compile(
+    r"^(?:I2C[_-]?)?(?:ADDR\d*|ADR\d*|AD[01]|SA[01])(?:[_-].*)?$"
+)
+
+_MCU_PIN_RE = re.compile(r"^(?:PA|PB|PC|PD|PE|PF|PG|PH|GPIO)\d+")
+_MCU_SPECIAL_PINS = frozenset(
+    {"NRST", "SWDIO", "SWCLK", "BOOT0", "TCK", "TMS", "TDI", "TDO"}
+)
+
 _DIFF_SIGN_RE = re.compile(
     r"^(?:(\d+))?(IN|VIN|VSENSE|VSHUNT|SENSE|SNS|RS|CS|IS|ISENSE|ISNS|SHUNT|SH|VS)(?:(\d+))?([+-])(?:(\d+))?$"
 )
@@ -245,6 +270,7 @@ def _is_active_ic(comp, pins):
 
 
 def _is_mcu_or_adc(comp, pins):
+    """判定模拟信号接收端候选（主控 MCU 或独立 ADC 芯片均可接收模拟电压输出）。"""
     if not _is_active_ic(comp, pins):
         return False
     text = _comp_text(comp)
@@ -258,6 +284,39 @@ def _is_mcu_or_adc(comp, pins):
     ):
         return True
     return len(pins) >= 16 and not ({"A0", "A1"} <= names or "ADDR" in names)
+
+
+def _is_bus_host(comp, pins):
+    """判定 I²C/SPI 数字总线主机候选，显式排除独立从机 ADC 及带地址脚外设。
+
+    规则优先级：
+    1) 仅接受有源 IC，且排除专用电流检测放大器/监测器与通用运放；
+    2) 显式 MCU/MPU/CPU/SoC/FPGA/DSP 描述直接放行（避免描述含内置 ADC 的 MCU 被误杀）；
+    3) 独立 ADC/DAC 及典型 I²C/SPI 从机外设描述（IO 扩展器、EEPROM、温感、RTC）直接排除；
+    4) 带显式从机地址配置脚（ADDR*/ADR*/AD0/AD1/SA0/SA1 或 <=24 脚且同含 A0/A1）排除；
+    5) 具备 MCU 典型端口/调试引脚（不含易与 IO 扩展器混淆的 IO\\d+ 或 AIN\\d+/ADC\\d+）放行；
+    6) 无描述大封装芯片（>=16 脚）保留为低置信度候选（仍须人工确认）。
+    """
+    if (
+        not _is_active_ic(comp, pins)
+        or _is_dedicated_csa(comp)
+        or _is_generic_opamp(comp)
+    ):
+        return False
+    text = _comp_text(comp)
+    names = {_norm_pin(p["name"]) for p in pins if p.get("name")}
+    if _MCU_HOST_RE.search(text):
+        return True
+    if _PERIPHERAL_ADC_RE.search(text) or _SLAVE_PERIPHERAL_RE.search(text):
+        return False
+    has_slave_addr_pin = any(_SLAVE_ADDR_PIN_RE.match(n) for n in names) or (
+        {"A0", "A1"} <= names and len(pins) <= 24
+    )
+    if has_slave_addr_pin:
+        return False
+    if any(_MCU_PIN_RE.match(n) or n in _MCU_SPECIAL_PINS for n in names):
+        return True
+    return len(pins) >= 16
 
 
 def _is_dedicated_csa(comp):
@@ -567,7 +626,7 @@ def _extract_digital_bus(graph, ref):
             hosts = []
             for h_ref in sorted(sda_refs & scl_refs):
                 h_comp = graph.components.get(h_ref)
-                if not h_comp or not _is_mcu_or_adc(h_comp, graph.pins(h_ref)):
+                if not h_comp or not _is_bus_host(h_comp, graph.pins(h_ref)):
                     continue
                 h_sda = [
                     x for x in graph.pins(h_ref) if x["net"] == sda_net
@@ -606,7 +665,7 @@ def _extract_digital_bus(graph, ref):
             hosts = []
             for h_ref in sorted(shared or ()):
                 h_comp = graph.components.get(h_ref)
-                if not h_comp or not _is_mcu_or_adc(h_comp, graph.pins(h_ref)):
+                if not h_comp or not _is_bus_host(h_comp, graph.pins(h_ref)):
                     continue
                 hosts.append(
                     {

@@ -1,0 +1,2 @@
+# Lint tooling for Windows x64 CI gate (kept separate from runtime/test lockfiles).
+ruff==0.17.7 --hash=sha256:ce9915aa189ff1155a9c63b3fd65127735e7b1c7029cea164fed28e26088df3a
