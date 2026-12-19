@@ -1,0 +1,173 @@
+{
+  "engine": "differential",
+  "pcb": "PCB1",
+  "rho_ohm_m": 1.75e-08,
+  "via_plating_um": 20,
+  "stackup": [
+    {
+      "layer": 1,
+      "z_mm": 0.0,
+      "thickness_um": 35
+    },
+    {
+      "layer": 2,
+      "z_mm": 1.55,
+      "thickness_um": 35
+    }
+  ],
+  "steps_mm": [
+    0.42,
+    0.27,
+    0.18
+  ],
+  "channels": [
+    {
+      "name": "CH_A",
+      "direction": 1,
+      "polarity": 1,
+      "ohm": 0.005,
+      "sources": [
+        {
+          "ref": "J1",
+          "pad": "1",
+          "net": "INA",
+          "layer": 1,
+          "weight": 1
+        }
+      ],
+      "sink": {
+        "ref": "J3",
+        "pad": "1",
+        "net": "PGND_RET",
+        "layer": 1
+      },
+      "shunt_in": {
+        "ref": "R1",
+        "pad": "1",
+        "net": "INA",
+        "layer": 1,
+        "contact_mm": [
+          -0.35,
+          0.0,
+          1.0,
+          2.4
+        ]
+      },
+      "shunt_out": {
+        "ref": "R1",
+        "pad": "2",
+        "net": "PGND_RET",
+        "layer": 1,
+        "contact_mm": [
+          0.35,
+          0.0,
+          1.0,
+          2.4
+        ]
+      },
+      "sense_plus": {
+        "ref": "U1",
+        "pad": "8",
+        "net": "INA",
+        "layer": 1
+      },
+      "sense_minus": {
+        "ref": "U1",
+        "pad": "1",
+        "net": "PGND_RET",
+        "layer": 1
+      }
+    },
+    {
+      "name": "CH_B",
+      "direction": 1,
+      "polarity": 1,
+      "ohm": 0.005,
+      "sources": [
+        {
+          "ref": "J2",
+          "pad": "1",
+          "net": "INB",
+          "layer": 1,
+          "weight": 1
+        }
+      ],
+      "sink": {
+        "ref": "J3",
+        "pad": "1",
+        "net": "PGND_RET",
+        "layer": 1
+      },
+      "shunt_in": {
+        "ref": "R2",
+        "pad": "1",
+        "net": "INB",
+        "layer": 1,
+        "contact_mm": [
+          -0.35,
+          0.0,
+          1.0,
+          2.4
+        ]
+      },
+      "shunt_out": {
+        "ref": "R2",
+        "pad": "2",
+        "net": "PGND_RET",
+        "layer": 1,
+        "contact_mm": [
+          0.35,
+          0.0,
+          1.0,
+          2.4
+        ]
+      },
+      "sense_plus": {
+        "ref": "U2",
+        "pad": "8",
+        "net": "INB",
+        "layer": 1
+      },
+      "sense_minus": {
+        "ref": "U2",
+        "pad": "1",
+        "net": "PGND_RET",
+        "layer": 1
+      }
+    }
+  ],
+  "cases_a": [
+    {
+      "CH_A": 0.0,
+      "CH_B": 0.0
+    },
+    {
+      "CH_A": 10.0,
+      "CH_B": 0.0
+    },
+    {
+      "CH_A": 0.0,
+      "CH_B": 10.0
+    },
+    {
+      "CH_A": -10.0,
+      "CH_B": 0.0
+    },
+    {
+      "CH_A": 0.0,
+      "CH_B": -10.0
+    },
+    {
+      "CH_A": 10.0,
+      "CH_B": 10.0
+    },
+    {
+      "CH_A": 10.0,
+      "CH_B": -10.0
+    }
+  ],
+  "origins": {
+    "project": "原创双路共地功率采样示范板（55.88 × 40.64 mm 双层板）；R1/R2 为 2512 封装 5 mΩ 分流电阻（WSLP25125L000FEA），U1/U2 为 INA240A1D（SOIC-8，CH_A: IN+=U1.8/INA, IN-=U1.1/PGND_RET；CH_B: IN+=U2.8/INB, IN-=U2.1/PGND_RET），J1.1(INA)/J2.1(INB) 为双路输入源端，共享低侧公共回流铜排 PGND_RET 并汇总至 J3.1(PGND_RET)。",
+    "assumed": "显式 assumption 假设：标准 1.6 mm 双层板叠层（L1/L2 = 35 µm，孔壁镀铜 20 µm，rho = 1.75e-8 Ω·m），2512 电阻焊料接触区建模为焊盘偏外侧 1.0 × 2.4 mm 等电位子域（contact_mm = [±0.35, 0, 1.0, 2.4]），7 组有符号双路测试激励覆盖 (0,0)、(±10,0)、(0,±10)、(10,10)、(10,-10) A，无实板物理测量校准。"
+  }
+}

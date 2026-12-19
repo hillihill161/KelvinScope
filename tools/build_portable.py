@@ -46,6 +46,76 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def proof_bound_eprj3(examples_root):
+    """识别已通过完整 analyze + read_proof 契约绑定合法 pour-proof.json 的 .eprj3 入口。"""
+    from kelvinscope.api import analyze
+    from kelvinscope.parser import read_project
+    from kelvinscope.proof import digest as proof_digest
+
+    examples_root = Path(examples_root).resolve()
+    candidates = {}
+    for proof_file in sorted(examples_root.rglob("pour-proof.json")):
+        if not proof_file.is_file():
+            continue
+        try:
+            payload = json.loads(proof_file.read_bytes().decode("utf-8-sig"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        copy = dict(payload)
+        checksum = copy.pop("checksum", None)
+        input_sha = copy.get("input_sha256")
+        if (
+            isinstance(checksum, str)
+            and isinstance(input_sha, str)
+            and checksum == proof_digest(copy)
+        ):
+            candidates.setdefault(input_sha, []).append(proof_file)
+    if not candidates:
+        return set()
+    bound = set()
+    for entry in sorted(examples_root.rglob("*.eprj3")):
+        if not entry.is_file():
+            continue
+        project, _ = read_project(entry)
+        proof_files = candidates.get(proof_digest(project["files"]), ())
+        for proof_file in proof_files:
+            result = analyze(entry, pour_proof=proof_file)
+            if (
+                len(result["pcbs"]) == 1
+                and not result["pcbs"][0]["blocked"]
+                and result["pcbs"][0].get("pour_proof")
+            ):
+                bound.add(entry.resolve())
+                break
+    return bound
+
+
+def example_file_bytes(path, bound_eprj3):
+    path = Path(path)
+    if path.suffix == ".eprj3" and path.resolve() not in bound_eprj3:
+        obj = json.loads(path.read_bytes())
+        for key in ("owner_uuid", "creator_uuid", "modifier_uuid"):
+            obj.pop(key, None)
+        return (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf8")
+    return path.read_bytes()
+
+
+def pack_examples(archive, manifest, examples_root):
+    examples_root = Path(examples_root).resolve()
+    bound_eprj3 = proof_bound_eprj3(examples_root)
+    for path in sorted(examples_root.rglob("*")):
+        if (
+            path.is_file()
+            and "__pycache__" not in path.parts
+            and path.suffix not in (".pyc", ".pyo")
+        ):
+            rel = path.relative_to(examples_root).as_posix()
+            data = example_file_bytes(path, bound_eprj3)
+            add_file(archive, manifest, "examples/" + rel, data)
+
+
 def add_file(archive, manifest, name, data):
     name = name.replace("\\", "/")
     if ":" in name or any(part in ("", ".", "..") for part in name.split("/")):
@@ -134,30 +204,13 @@ def build(target, cache=CACHE, wheelhouse=None, project_wheel=None):
             (ROOT / "docs/桌面使用说明.md").read_bytes(),
         )
         add_file(out, manifest, "批量核验.md", (ROOT / "docs/批量核验.md").read_bytes())
-        examples = ROOT / "examples"
-        for path in sorted(examples.rglob("*")):
-            if (
-                path.is_file()
-                and "__pycache__" not in path.parts
-                and path.suffix not in (".pyc", ".pyo")
-            ):
-                rel = path.relative_to(examples).as_posix()
-                if rel.endswith(".eprj3"):
-                    obj = json.loads(path.read_bytes())
-                    for key in ("owner_uuid", "creator_uuid", "modifier_uuid"):
-                        obj.pop(key, None)
-                    data = (
-                        json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
-                    ).encode("utf8")
-                else:
-                    data = path.read_bytes()
-                add_file(out, manifest, "examples/" + rel, data)
+        pack_examples(out, manifest, ROOT / "examples")
         for filename, text in {
             "KelvinScope.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nstart "" "%~dp0runtime\\pythonw.exe" -B -X utf8 -m kelvinscope.gui %*\r\n',
             "RUN-DEMO.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --demo --open\r\nif errorlevel 1 pause\r\n',
             "RUN-CLI.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" %*\r\n',
             "SELF-TEST.cmd": '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\nset PYTHONHOME=\r\nset PYTHONPATH=\r\nset PYTHONUSERBASE=\r\n"%~dp0runtime\\python.exe" -B -X utf8 "%~dp0app\\launcher.py" --self-test\r\n',
-            "README.txt": f"KelvinScope {VERSION} · 解压到可写目录后，双击 KelvinScope.cmd 进入桌面工作区。F1 查看说明，RUN-DEMO.cmd 可另行生成公开示例报告。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。案例为合成数值回归，不代表客户端 DRC、可投产设计或实板测量。KelvinScope 本体采用 MIT 许可证（见 LICENSE），内置运行时与第三方依赖许可见 app/THIRD-PARTY-NOTICES.md。\r\n",
+            "README.txt": f"KelvinScope {VERSION} · 解压到可写目录后，双击 KelvinScope.cmd 进入桌面工作区。F1 查看说明，RUN-DEMO.cmd 可另行生成公开示例报告。仅支持 Windows x64，内含 CPython 3.14 与运行依赖。可双击 SELF-TEST.cmd 做文件完整性和数值自检。使用 RUN-CLI.cmd 调用 KelvinScope CLI。\r\n结果存入 runs/demo-*。合成案例及随附 MIT 公开示范工程均不含实板物理测量校准，不代表可投产设计。KelvinScope 本体采用 MIT 许可证（见 LICENSE），内置运行时、第三方依赖与示范工程许可见 app/THIRD-PARTY-NOTICES.md。\r\n",
         }.items():
             add_file(out, manifest, filename, text.encode("utf8"))
         out.writestr(

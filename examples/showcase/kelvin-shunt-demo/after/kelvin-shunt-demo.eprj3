@@ -1,0 +1,69 @@
+{
+  "name": "kelvin-shunt-demo",
+  "created_at": "2026-12-19 13:28:29",
+  "updated_at": "2026-12-19 13:28:29",
+  "content": "",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "",
+  "branch_uuid": "",
+  "pcb_count": 1,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "b4d76e106b608cbb": {
+        "uuid": "b4d76e106b608cbb",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "2354c4a0346ea2f6": {
+        "uuid": "2354c4a0346ea2f6",
+        "name": "Schematic1",
+        "board": "b4d76e106b608cbb",
+        "source": "",
+        "version": "1797658109832",
+        "updateTime": 1797658109832
+      }
+    },
+    "sheets": {
+      "51102656d4ed3840": {
+        "uuid": "51102656d4ed3840",
+        "title": "P1",
+        "schematic_uuid": "2354c4a0346ea2f6",
+        "zIndex": 1,
+        "source": "",
+        "version": "1797658109832",
+        "updateTime": 1797658109832
+      }
+    },
+    "pcbs": {
+      "60aeddd8ea745ae1": {
+        "uuid": "60aeddd8ea745ae1",
+        "title": "PCB1",
+        "board": "b4d76e106b608cbb",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1797658742951",
+        "updateTime": 1797658742951
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "00000000000000000000000000000000"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "",
+    "settings": {}
+  }
+}

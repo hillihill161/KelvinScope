@@ -1,0 +1,97 @@
+{
+  "engine": "differential",
+  "pcb": "PCB1",
+  "rho_ohm_m": 1.75e-08,
+  "via_plating_um": 20,
+  "stackup": [
+    {
+      "layer": 1,
+      "z_mm": 0.0,
+      "thickness_um": 35
+    },
+    {
+      "layer": 2,
+      "z_mm": 1.55,
+      "thickness_um": 35
+    }
+  ],
+  "steps_mm": [
+    0.35,
+    0.22,
+    0.14
+  ],
+  "channels": [
+    {
+      "name": "I_MAIN",
+      "direction": 1,
+      "polarity": 1,
+      "ohm": 0.005,
+      "sources": [
+        {
+          "ref": "J1",
+          "pad": "1",
+          "net": "VIN",
+          "layer": 1,
+          "weight": 1
+        }
+      ],
+      "sink": {
+        "ref": "J2",
+        "pad": "1",
+        "net": "VOUT",
+        "layer": 1
+      },
+      "shunt_in": {
+        "ref": "R1",
+        "pad": "1",
+        "net": "VIN",
+        "layer": 1,
+        "contact_mm": [
+          -0.35,
+          0.0,
+          1.0,
+          2.4
+        ]
+      },
+      "shunt_out": {
+        "ref": "R1",
+        "pad": "2",
+        "net": "VOUT",
+        "layer": 1,
+        "contact_mm": [
+          0.35,
+          0.0,
+          1.0,
+          2.4
+        ]
+      },
+      "sense_plus": {
+        "ref": "U1",
+        "pad": "8",
+        "net": "VIN",
+        "layer": 1
+      },
+      "sense_minus": {
+        "ref": "U1",
+        "pad": "1",
+        "net": "VOUT",
+        "layer": 1
+      }
+    }
+  ],
+  "cases_a": [
+    {
+      "I_MAIN": 0.0
+    },
+    {
+      "I_MAIN": 10.0
+    },
+    {
+      "I_MAIN": -10.0
+    }
+  ],
+  "origins": {
+    "project": "原创开尔文电流采样示范板（45.72 × 30.48 mm 双层板）；R1 为 2512 封装 5 mΩ 分流电阻（WSLP25125L000FEA），U1 为 INA240A1D（SOIC-8，IN+=8/VIN，IN-=1/VOUT），J1.1(VIN) 为功率输入源端，J2.1(VOUT) 为负载输出汇端。",
+    "assumed": "显式 assumption 假设：标准 1.6 mm 双层板叠层（L1/L2 = 35 µm，孔壁镀铜 20 µm，rho = 1.75e-8 Ω·m），2512 电阻焊料接触区建模为焊盘偏外侧 1.0 × 2.4 mm 等电位子域（contact_mm = [±0.35, 0, 1.0, 2.4]），测试激励 0 / +10 / -10 A，无实板物理测量校准。"
+  }
+}

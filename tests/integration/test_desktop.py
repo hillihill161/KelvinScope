@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -21,12 +21,15 @@ from kelvinscope.gui import field
 from kelvinscope.gui.editor import select_pad
 from kelvinscope.gui.service import destination, read, sha
 from kelvinscope.gui.style import theme
-from kelvinscope.gui.window import Window, examples
+from kelvinscope.gui.window import DEMO_GROUPS, DEMOS, Window, examples
 
 ROOT = Path(__file__).resolve().parents[2]
 BAR = ROOT / "examples/fem/K01-Bar"
 DUAL = ROOT / "examples/fem/KS-Layers"
 REV = ROOT / "examples/revision"
+KELVIN_SHUNT = ROOT / "examples/showcase/kelvin-shunt-demo"
+DUAL_CROSSTALK = ROOT / "examples/showcase/dual-shunt-crosstalk"
+B41 = ROOT / "examples/showcase/b41-ina219"
 
 
 @pytest.fixture(scope="module")
@@ -74,8 +77,8 @@ def done(win, fail=False):
     assert bool(win.last_error) == fail, win.log.toPlainText()[-1800:]
 
 
-def run_demo(win, i):
-    win.demo(i)
+def run_demo(win, target):
+    win.demo(target)
     done(win)
     assert "solve" in win.results
     wait_for(lambda: not win.canvas.loading)
@@ -133,7 +136,7 @@ def test_chinese_drop_readonly(window, tmp_path, file):
 
 def test_canvas_pick_edit_and_reject(window):
     w = window
-    run_demo(w, 2)
+    run_demo(w, "revision")
     w.edit()
     e = w.editor
     e.tabs.setCurrentIndex(2)
@@ -160,7 +163,7 @@ def test_canvas_pick_edit_and_reject(window):
 
 def test_matrix_network_layers(window):
     w = window
-    run_demo(w, 1)
+    run_demo(w, "dual")
     w.matrix_pick(0, 2)
     assert w.canvas.excite == 1 and w.canvas.ch == 0 and w.canvas.nets
     w.network(0, 0)
@@ -178,7 +181,7 @@ def test_matrix_network_layers(window):
 
 def test_cancel_late_result_and_recovery(window):
     w = window
-    run_demo(w, 0)
+    run_demo(w, "bar")
     old = w.results
     w.calculate("solve")
     gen = w.generation
@@ -187,7 +190,7 @@ def test_cancel_late_result_and_recovery(window):
     w.cancel()
     assert w.process is None and w.results is old
     w.ask_unsaved = lambda operation: "discard"
-    w.demo(1)
+    w.demo("dual")
     w.finish(gen, 0)
     assert w.process is not None
     done(w)
@@ -196,7 +199,7 @@ def test_cancel_late_result_and_recovery(window):
 
 def test_bad_job_keeps_results(window, tmp_path):
     w = window
-    run_demo(w, 0)
+    run_demo(w, "bar")
     old = w.results
     w.ask_unsaved = lambda operation: "discard"
     w.open_path(tmp_path / "失效工程.eprj3")
@@ -254,7 +257,7 @@ def test_save_reopen_history_and_input_change(window, tmp_path):
 
 def test_revision_recommendation_export_and_restore(window, tmp_path):
     w = window
-    run_demo(w, 2)
+    run_demo(w, "revision")
     w.calculate("optimize")
     done(w)
     assert w.ranks.rowCount() and w.canvas.mode == 8
@@ -301,13 +304,14 @@ def test_revision_recommendation_export_and_restore(window, tmp_path):
     assert w.compared[1] == row
 
 
-@pytest.mark.parametrize("i", [0, 1, 2])
-def test_cli_gui_numeric_identity(window, tmp_path, i):
+@pytest.mark.parametrize("key", ["bar", "dual", "revision"])
+def test_cli_gui_numeric_identity(window, tmp_path, key):
     from kelvinscope.cli import main
 
     w = window
-    run_demo(w, i)
-    cfg = ROOT / "examples" / ["dc/bar.json", "dc/dual.json", "revision/config.json"][i]
+    spec = next(item for item in DEMOS if item["key"] == key)
+    run_demo(w, key)
+    cfg = ROOT / "examples" / spec["config"]
     direct = read(cfg)
     direct.pop("optimization", None)
     import json
@@ -325,15 +329,68 @@ def test_cli_gui_numeric_identity(window, tmp_path, i):
     assert cli.get("fields", cli.get("field")) == gui.get("fields", gui.get("field"))
 
 
+def _assert_nested_close(a, b, rtol=1e-9, atol=1e-11):
+    assert type(a) is type(b)
+    if isinstance(a, dict):
+        assert a.keys() == b.keys()
+        for k in a:
+            _assert_nested_close(a[k], b[k], rtol=rtol, atol=atol)
+    elif isinstance(a, list):
+        assert len(a) == len(b)
+        for x, y in zip(a, b, strict=True):
+            _assert_nested_close(x, y, rtol=rtol, atol=atol)
+    elif isinstance(a, float):
+        assert a == pytest.approx(b, rel=rtol, abs=atol)
+    else:
+        assert a == b
+
+
+@pytest.mark.parametrize("key", ["kelvin_shunt", "dual_crosstalk", "b41_ina219"])
+def test_showcase_cli_gui_numeric_identity(window, tmp_path, key):
+    from kelvinscope.cli import main
+
+    w = window
+    spec = next(item for item in DEMOS if item["key"] == key)
+    run_demo(w, key)
+    cfg = ROOT / "examples" / spec["config"]
+    direct = read(cfg)
+    direct.pop("optimization", None)
+    import json
+
+    config = tmp_path / "direct.json"
+    config.write_text(json.dumps(direct), "utf8")
+    target = tmp_path / "cli"
+    args = ["solve", w.state["path"], "--config", str(config), "-o", str(target)]
+    if w.state.get("proof"):
+        args += ["--pour-proof", w.state["proof"]]
+    assert main(args) in (0, 1)
+    cli = read(target / "dc.json")
+    gui = read(Path(w.dirs["solve"]) / "dc.json")
+    assert cli["status"] == gui["status"]
+    _assert_nested_close(cli["levels"], gui["levels"])
+    _assert_nested_close(
+        cli.get("fields", cli.get("field")),
+        gui.get("fields", gui.get("field")),
+        rtol=1e-12,
+        atol=1e-12,
+    )
+
+
 def test_high_dpi_native_window(tmp_path):
     code = """from PySide6.QtWidgets import QApplication
-from kelvinscope.gui.window import Window,QSettings
+from kelvinscope.gui.window import DEMOS, Window, QSettings
 app=QApplication([])
 w=Window(QSettings("display.ini",QSettings.IniFormat))
 w.resize(1366,768)
 w.show()
 app.processEvents()
 assert w.devicePixelRatio()>=2 and w.grab().width()>=2732
+assert len(w.demo_buttons)==len(DEMOS)
+assert w.welcome_box.width()<=w.welcome_scroll.viewport().width()
+assert w.welcome_scroll.verticalScrollBar().maximum()==0
+w.resize(683,384)
+app.processEvents()
+assert w.welcome_box.width()<=w.welcome_scroll.viewport().width()
 w.close()"""
     subprocess.run(
         [sys.executable, "-B", "-c", code],
@@ -368,7 +425,7 @@ with open(os.environ["KS_OFFLINE_TRACE"],"a") as f:f.write("blocked\\\\n")
 
     monkeypatch.setattr(socket.socket, "connect", deny)
     monkeypatch.setattr(socket, "getaddrinfo", deny)
-    run_demo(window, 0)
+    run_demo(window, "bar")
     assert flag.read_text().count("blocked") >= 2
 
 
@@ -438,7 +495,7 @@ def test_manual_differential_from_blank_controls(window):
 
 def test_contact_switch_invalidates_field(window):
     w = window
-    run_demo(w, 2)
+    run_demo(w, "revision")
     cfg = deepcopy(w.state["config"])
     cfg["optimization"]["contacts"] = {"小接触": {"X": {"shunt_out": [0, 0, 0.1, 0.1]}}}
     w.configure(cfg, "test")
@@ -460,7 +517,7 @@ def test_modified_session_is_rejected(window, tmp_path):
     import zipfile
 
     w = window
-    run_demo(w, 0)
+    run_demo(w, "bar")
     w.ask_unsaved = lambda operation: "discard"
     target = tmp_path / "a.kscope"
     w.start("save", target=target)
@@ -518,7 +575,7 @@ def test_only_optimize_selected_channel(window):
     assert w.state["config"] == cfg
 
 def test_switch_default_contact_without_explicit_state(window):
-    run_demo(window, 1)
+    run_demo(window, "dual")
     window.state.pop("contact", None)
     window.channel.blockSignals(True)
     window.channel.setCurrentIndex(1)
@@ -545,3 +602,213 @@ def test_same_bounds_board_switch_clears_stale_layer_cache(window):
     after_img = w.canvas.cache[1][2].copy()
     assert after_img.constBits().tobytes().count(0) < after_img.sizeInBytes()
     assert after_img != before_img
+
+
+def test_welcome_groups_menu_and_layout(window):
+    w = window
+    assert w.stack.currentIndex() == 0
+    expected_keys = [
+        "kelvin_shunt",
+        "dual_crosstalk",
+        "b41_ina219",
+        "bar",
+        "dual",
+        "revision",
+    ]
+    assert [spec["key"] for spec in DEMOS] == expected_keys
+    assert list(w.demo_buttons) == expected_keys
+    assert list(w.demo_actions) == expected_keys
+    for spec in DEMOS:
+        btn = w.demo_buttons[spec["key"]]
+        act = w.demo_actions[spec["key"]]
+        assert spec["title"] in btn.text()
+        assert act.text() == spec["title"]
+        assert act.isEnabled()
+        assert btn.objectName() == (
+            "demo_featured" if spec["group"] == "showcase" else "demo"
+        )
+
+    menu_actions = w.demo_menu.actions()
+    headers = [a.text() for a in menu_actions if not a.isSeparator() and not a.isEnabled()]
+    assert headers == [title for _, title in DEMO_GROUPS]
+    enabled_titles = [
+        a.text() for a in menu_actions if not a.isSeparator() and a.isEnabled()
+    ]
+    assert enabled_titles == [spec["title"] for spec in DEMOS]
+    assert any(a.isSeparator() for a in menu_actions)
+
+    for bad in (True, False, -1, len(DEMOS), "nonexistent"):
+        w.last_error = ""
+        w.demo(bad)
+        assert w.last_error and w.stack.currentIndex() == 0 and w.process is None
+
+    for width, height in [(1366, 768), (1920, 1080)]:
+        w.resize(width, height)
+        QApplication.processEvents()
+        vp = w.welcome_scroll.viewport()
+        assert w.welcome_scroll.verticalScrollBar().maximum() == 0
+        assert w.welcome_scroll.horizontalScrollBar().maximum() == 0
+        prev_bottom = -1
+        for key in expected_keys:
+            btn = w.demo_buttons[key]
+            assert btn.isVisible()
+            assert btn.width() >= btn.sizeHint().width()
+            assert btn.height() >= btn.sizeHint().height()
+            top_left = btn.mapTo(vp, QPoint(0, 0))
+            bottom_right = btn.mapTo(vp, QPoint(btn.width() - 1, btn.height() - 1))
+            assert 0 <= top_left.x() and bottom_right.x() < vp.width()
+            assert 0 <= top_left.y() and bottom_right.y() < vp.height()
+            assert top_left.y() > prev_bottom
+            prev_bottom = bottom_right.y()
+
+
+def test_showcase_kelvin_shunt_demo_flow(window, tmp_path):
+    w = window
+    w.demo_buttons["kelvin_shunt"].click()
+    wait_for(lambda: "solve" in w.results and w.process is None, timeout=120)
+    assert not w.last_error, w.log.toPlainText()[-1800:]
+    wait_for(lambda: not w.canvas.loading and w.canvas.image is not None)
+    assert w.state["demo"] == "kelvin_shunt"
+    assert w.board["blocked"] is False
+    assert Path(w.state["after"]).resolve() == (KELVIN_SHUNT / "after").resolve()
+    assert len(w.state["stamps"]) == 2
+    watched = {Path(p).resolve() for p in w.watcher.files()}
+    assert (KELVIN_SHUNT / "after/kelvin-shunt-demo.eprj3").resolve() in watched
+    assert w.results["solve"]["status"] == "stable"
+    assert w.results["solve"]["order"] == ["I_MAIN"]
+
+    w.calculate("optimize")
+    done(w)
+    assert w.ranks.rowCount() > 0 and w.canvas.mode == 8
+    w.candidate(0)
+
+    w.calculate("compare")
+    done(w)
+    assert w.canvas.diff and w.compare_table.rowCount() == 3
+    assert w.results["compare"]["stable"] is True
+    assert w.results["compare"]["unrelated"] == []
+    assert w.compared[0]["actual_gain_pct"] is None
+    row = w.compared[1]
+    assert row["E0_ma"] > 1000 and row["Er_ma"] < 10 and row["actual_gain_pct"] > 99.0
+
+    archive = tmp_path / "kelvin-shunt.kscope"
+    w.start("save", target=archive)
+    done(w)
+    w.show_home()
+    w.open_path(archive)
+    done(w)
+    assert len(w.results) == 3 and w.canvas.diff
+    assert Path(w.state["after"]).resolve() == (KELVIN_SHUNT / "after").resolve()
+    assert w.compared[1] == row
+
+
+def test_showcase_dual_shunt_crosstalk_demo_flow(window, tmp_path):
+    w = window
+    w.demo_buttons["dual_crosstalk"].click()
+    wait_for(lambda: "solve" in w.results and w.process is None, timeout=120)
+    assert not w.last_error, w.log.toPlainText()[-1800:]
+    wait_for(lambda: not w.canvas.loading and w.canvas.image is not None)
+    assert w.state["demo"] == "dual_crosstalk"
+    assert w.board["blocked"] is False
+    assert Path(w.state["after"]).resolve() == (DUAL_CROSSTALK / "after").resolve()
+    assert len(w.state["stamps"]) == 2
+    watched = {Path(p).resolve() for p in w.watcher.files()}
+    assert (DUAL_CROSSTALK / "after/dual-shunt-crosstalk.eprj3").resolve() in watched
+    assert w.results["solve"]["status"] == "stable"
+    assert w.results["solve"]["order"] == ["CH_A", "CH_B"]
+    mat_before = w.results["solve"]["levels"][-1]["matrix"]
+    assert mat_before[0][1] > 0.05 and mat_before[1][0] > 0.05
+    assert w.matrix.rowCount() == 2 and w.matrix.columnCount() == 3
+
+    # 点击非对角串扰项 (CH_B -> CH_A) 核对矩阵与画布高亮联动
+    w.matrix_pick(0, 2)
+    assert w.canvas.mode == 3
+    assert w.canvas.ch == 0 and w.canvas.excite == 1
+    assert {"INA", "INB", "PGND_RET"} <= w.canvas.nets
+
+    w.calculate("optimize")
+    done(w)
+    assert w.ranks.rowCount() > 0 and w.canvas.mode == 8
+    w.candidate(0)
+
+    w.calculate("compare")
+    done(w)
+    assert w.canvas.diff and w.compare_table.rowCount() == 7
+    assert len(w.results["compare"]["rows"]) == 14
+    assert w.results["compare"]["stable"] is True
+    assert w.results["compare"]["unrelated"] == []
+    by_key = {(r["case"], r["channel"]): r for r in w.results["compare"]["rows"]}
+    zero_a = by_key[(3, "CH_A")]
+    zero_b = by_key[(2, "CH_B")]
+    for zrow in (zero_a, zero_b):
+        assert zrow["actual_gain_pct"] is None
+        assert zrow["E0_ma"] >= 150.0 and zrow["Er_ma"] < 0.05
+    for ch in ("CH_A", "CH_B"):
+        full = by_key[(6, ch)]
+        assert full["E0_ma"] > 1000.0 and full["Er_ma"] < 10.0 and full["actual_gain_pct"] > 99.0
+    w.channel.setCurrentIndex(1)
+    assert w.compare_table.rowCount() == 7
+
+    archive = tmp_path / "dual-crosstalk.kscope"
+    w.start("save", target=archive)
+    done(w)
+    w.show_home()
+    w.open_path(archive)
+    done(w)
+    assert len(w.results) == 3 and w.canvas.diff
+    assert Path(w.state["after"]).resolve() == (DUAL_CROSSTALK / "after").resolve()
+    assert {(r["case"], r["channel"]): r for r in w.results["compare"]["rows"]}[
+        (3, "CH_A")
+    ] == zero_a
+
+
+def test_showcase_b41_ina219_demo_with_pour_proof(window, tmp_path):
+    w = window
+    ticks = 0
+    heartbeat = QTimer(w)
+    heartbeat.setInterval(20)
+
+    def on_tick():
+        nonlocal ticks
+        if w.process is not None:
+            ticks += 1
+
+    heartbeat.timeout.connect(on_tick)
+    heartbeat.start()
+    try:
+        w.demo_buttons["b41_ina219"].click()
+        wait_for(lambda: "solve" in w.results and w.process is None, timeout=120)
+    finally:
+        heartbeat.stop()
+
+    assert not w.last_error, w.log.toPlainText()[-1800:]
+    assert ticks >= 10, f"后台求解期间主线程事件循环响应不足: ticks={ticks}"
+    wait_for(lambda: not w.canvas.loading and w.canvas.image is not None)
+
+    assert w.state["demo"] == "b41_ina219"
+    assert Path(w.state["proof"]).resolve() == (B41 / "pour-proof.json").resolve()
+    assert w.board["blocked"] is False
+    assert any(d.get("code") == "VERIFIED_POURS" for d in w.board["diagnostics"])
+    assert len(w.canvas.layers) == 4
+    assert w.results["solve"]["status"] == "stable"
+    assert w.results["solve"]["order"] == ["INA219_R10"]
+    watched = {Path(p).resolve() for p in w.watcher.files()}
+    assert (B41 / "pour-proof.json").resolve() in watched
+
+    w.calculate("optimize")
+    done(w)
+    assert "optimize" in w.results
+    assert w.results["optimize"]["status"] == "evaluated"
+    assert w.results["optimize"]["order"] == ["INA219_R10"]
+    assert w.results["optimize"]["channels"][0]["channel"] == "INA219_R10"
+
+    archive = tmp_path / "b41-ina219.kscope"
+    w.start("save", target=archive)
+    done(w)
+    w.show_home()
+    w.open_path(archive)
+    done(w)
+    assert Path(w.state["proof"]).resolve() == (B41 / "pour-proof.json").resolve()
+    assert w.board["blocked"] is False
+    assert any(d.get("code") == "VERIFIED_POURS" for d in w.board["diagnostics"])
+    assert {"solve", "optimize"} <= set(w.results)

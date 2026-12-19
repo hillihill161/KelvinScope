@@ -1,0 +1,116 @@
+{
+  "method": "kelvinscope/rebuild-cam/1",
+  "input_sha256": "76bf797fe35fb512f501cdea5664e0ad065ededad2b03f0af211699d1ce9e28d",
+  "pcb": "7266b5e7117f654b",
+  "edit_version": "4.1.126",
+  "client": "4.1.126.e878aa07",
+  "mode": "HALF_OFFLINE",
+  "gerber_sha256": "34c09a9e0c47d234ee5c7504baff719f3fb43af139173c6876d504328ad7d034",
+  "rebuilt_sha256": "e10812e99238689d988a281d49080608a80fdd03e0008cf1b8be178d179215aa",
+  "saved_sha256": "e10812e99238689d988a281d49080608a80fdd03e0008cf1b8be178d179215aa",
+  "reopened": true,
+  "drc": true,
+  "drills": {
+    "parser_mm2": 9.812375784352767,
+    "gerber_mm2": 9.812985837393654,
+    "xor_mm2": 0.0007841140780606774,
+    "xor_ratio": 7.990575866039765e-05,
+    "count": 86
+  },
+  "endpoints": 282,
+  "layers": {
+    "1": {
+      "sha256": "576b23e4d3fb126e782034a388274fc86542149b3f9c7b546e80599948281ed6",
+      "pours": {
+        "parser_mm2": 4008.0295578553064,
+        "gerber_mm2": 4008.021048801784,
+        "xor_mm2": 0.010408574083622866,
+        "xor_ratio": 2.596935983341344e-06
+      },
+      "plated_contacts": 84,
+      "endpoint_contacts": 282,
+      "regions": 112,
+      "cam_regions": 112,
+      "unmatched": 0,
+      "metal": {
+        "parser_mm2": 4398.030562614078,
+        "gerber_mm2": 4398.024824564157,
+        "xor_mm2": 0.01383326773461732,
+        "xor_ratio": 3.145336437701484e-06
+      }
+    },
+    "15": {
+      "sha256": "e1924a0de610c13e148e5cc5caf61c6c2a6d5730290a1cbb3744d428a47f0996",
+      "pours": {
+        "parser_mm2": 4806.8145419474085,
+        "gerber_mm2": 4806.806473117964,
+        "xor_mm2": 0.008204735769478545,
+        "xor_ratio": 1.706899542422496e-06
+      },
+      "plated_contacts": 84,
+      "endpoint_contacts": 84,
+      "regions": 69,
+      "cam_regions": 69,
+      "unmatched": 0,
+      "metal": {
+        "parser_mm2": 4828.0591391836815,
+        "gerber_mm2": 4828.052717411314,
+        "xor_mm2": 0.011782861679520817,
+        "xor_ratio": 2.4404997975743944e-06
+      }
+    },
+    "16": {
+      "sha256": "3067ceae001c02fcb15c5ffb2dfe55e854f1b37cde642ed013a19a282b436354",
+      "pours": {
+        "parser_mm2": 4824.8684875461695,
+        "gerber_mm2": 4824.86235990011,
+        "xor_mm2": 0.0061783916816896284,
+        "xor_ratio": 1.2805322143567925e-06
+      },
+      "plated_contacts": 84,
+      "endpoint_contacts": 84,
+      "regions": 53,
+      "cam_regions": 53,
+      "unmatched": 0,
+      "metal": {
+        "parser_mm2": 4841.497953550782,
+        "gerber_mm2": 4841.492968887884,
+        "xor_mm2": 0.009146400847519966,
+        "xor_ratio": 1.8891694992218367e-06
+      }
+    },
+    "2": {
+      "sha256": "c528622928ef50e23ad39798b047cbf2bf12859db7f5e4df26312cfa44ebe4e6",
+      "pours": {
+        "parser_mm2": 4701.558352282472,
+        "gerber_mm2": 4701.552498087318,
+        "xor_mm2": 0.006258129485613288,
+        "xor_ratio": 1.3310772320758336e-06
+      },
+      "plated_contacts": 84,
+      "endpoint_contacts": 84,
+      "regions": 35,
+      "cam_regions": 35,
+      "unmatched": 0,
+      "metal": {
+        "parser_mm2": 4761.5467691592075,
+        "gerber_mm2": 4761.542369448353,
+        "xor_mm2": 0.009537069522916877,
+        "xor_ratio": 2.002937028159174e-06
+      }
+    }
+  },
+  "units": {
+    "2c12dba29df48650": 10,
+    "055984bdbfb5a0c9": 10,
+    "04091c04e94bd7a6": 10,
+    "bcffd43c17d455f5": 10
+  },
+  "stack": [
+    1,
+    15,
+    16,
+    2
+  ],
+  "checksum": "52ba330cf2553bb314d731f6505925d26c293d005f64c60baa44c81314436251"
+}

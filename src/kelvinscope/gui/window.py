@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QSplitter,
@@ -37,6 +39,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from .. import __version__
@@ -47,11 +50,72 @@ from .service import NAMES, read, remove_save_temp, write
 from .style import icon
 
 TITLE = "KelvinScope   " + __version__
-DEMO = [
-    "矩形铜条   /   解析值校验",
-    "双通道   /   共地耦合",
-    "Kelvin 取样   /   推荐与改板",
-]
+DEMO_GROUPS = (
+    ("showcase", "真实 PCB 示范（推荐先试）"),
+    ("benchmark", "数值与算法验证基准"),
+)
+DEMOS = (
+    {
+        "key": "kelvin_shunt",
+        "group": "showcase",
+        "title": "开尔文采样示范板   /   错接优化与改板对比",
+        "path": "showcase/kelvin-shunt-demo/before",
+        "config": "showcase/kelvin-shunt-demo/config.json",
+        "after": "showcase/kelvin-shunt-demo/after",
+        "source": "原创真实 PCB 示范 · 参考参数（无实板校准）",
+        "tip": "原创双层 5 mΩ 2512 + INA240A1D，预绑定改板工程，一键体验 分析 → 优化 → 对比 全流程（数值模型，无实板校准）",
+    },
+    {
+        "key": "dual_crosstalk",
+        "group": "showcase",
+        "title": "双路共地采样板   /   跨通道串扰与消耦改板",
+        "path": "showcase/dual-shunt-crosstalk/before",
+        "config": "showcase/dual-shunt-crosstalk/config.json",
+        "after": "showcase/dual-shunt-crosstalk/after",
+        "source": "原创真实 PCB 示范 · 参考参数（无实板校准）",
+        "tip": "原创双层双路 5 mΩ 2512 + 双 INA240A1D 共地回流示范板，预绑定改板工程，一键体验跨通道串扰矩阵、取样优化与消耦改板对比（数值模型，无实板校准）",
+    },
+    {
+        "key": "b41_ina219",
+        "group": "showcase",
+        "title": "4 层 INA219 功耗板   /   真实多层场图与取样优化",
+        "path": "showcase/b41-ina219/project",
+        "config": "showcase/b41-ina219/config.json",
+        "proof": "showcase/b41-ina219/pour-proof.json",
+        "source": "MIT 开源 4 层 PCB 示范 · 同版覆铜凭据与参考参数（无实板校准）",
+        "tip": "第三方 MIT 开源 4 层板（dreamnotenough/wish2board），自动载入 4.1.126 Gerber 覆铜凭据，支持多层场图与局部取样优化（数值模型，无实板校准）",
+    },
+    {
+        "key": "bar",
+        "group": "benchmark",
+        "title": "基准 1：矩形铜条   /   0.5 mΩ 解析解校验",
+        "path": "fem/K01-Bar",
+        "config": "dc/bar.json",
+        "source": "公开合成基准 · 参考参数",
+        "tip": "单层 FVM 矩形铜条，校验 0.5 mΩ 解析参考值",
+    },
+    {
+        "key": "dual",
+        "group": "benchmark",
+        "title": "基准 2：双通道试片   /   共地串扰矩阵校验",
+        "path": "fem/KS-Layers",
+        "config": "dc/dual.json",
+        "source": "公开合成基准 · 参考参数",
+        "tip": "双通道共享回流试片，校验共地耦合响应矩阵与零流绝对误差",
+    },
+    {
+        "key": "revision",
+        "group": "benchmark",
+        "title": "基准 3：极简改线夹具   /   预测与复算闭环",
+        "path": "revision/before",
+        "config": "revision/config.json",
+        "after": "revision/after",
+        "refine": 0.08,
+        "source": "公开合成基准 · 参考参数",
+        "tip": "极简改线夹具，预绑定改板工程与 0.08 mm 追加步长，验证预测与复算闭环",
+    },
+)
+DEMO = [item["title"] for item in DEMOS]
 TASK = {
     "open": "解析工程",
     "restore": "恢复项目",
@@ -62,7 +126,7 @@ TASK = {
 HELP = """1　打开 .eprj3 或拖入工程目录，在左侧选择 PCB。整板有阻断时先查看诊断。必要时在工程菜单选择同版覆铜凭据及已导出的双网表。
 2　点击配置。选求解模型，核实材料与层距。采样通道页可添加分流候选，端口页选中一行再点选焊盘，正反方向与接触尺寸需人工确认。
 3　添加有符号电流工况，按 F5。下方点矩阵、误差贡献可定位，场量用顶部下拉切换。滚轮缩放，拖动平移，Shift 框选，双击全板。
-4　差分模型可运行优化。点击候选行查看移动方向，需在工程副本完成布线和 DRC。对比时选择改板及各自凭据，按当前推荐重算。演示三已配好改板。
+4　差分模型可运行优化。点击候选行查看移动方向，需在工程副本完成布线和 DRC。对比时选择改板及各自凭据，按当前推荐重算。示范 1（开尔文采样示范板）、示范 2（双路共地采样板）与基准 3（极简改线夹具）均已预绑改板工程。
 5　Ctrl+S 保存独立 .kscope，Ctrl+E 导出离线报告。原 PCB 仍须保留。设计数据及本地路径可能包含隐私，请勿随意外发。"""
 
 
@@ -155,17 +219,34 @@ class Window(QMainWindow, Results):
         self.show_home()
 
     def welcome(self):
+        scroll = QScrollArea()
+        scroll.setObjectName("welcome_scroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.welcome_scroll = scroll
         w, l = panel()
         w.setObjectName("welcome")
-        self.stack.addWidget(w)
+        scroll.setWidget(w)
+        self.stack.addWidget(scroll)
         l.addStretch()
+        row = QHBoxLayout()
+        row.setContentsMargins(20, 12, 20, 12)
+        row.setSpacing(0)
+        row.addStretch(1)
         space = QWidget()
-        space.setFixedWidth(820)
+        space.setMaximumWidth(920)
+        space.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.welcome_box = space
         mid = QVBoxLayout(space)
-        mid.setSpacing(16)
-        l.addWidget(space, 0, Qt.AlignHCenter)
+        mid.setContentsMargins(0, 0, 0, 0)
+        mid.setSpacing(12)
+        row.addWidget(space, 100)
+        row.addStretch(1)
+        l.addLayout(row)
         mark = QLabel()
-        mark.setPixmap(icon("logo", AQUA, 46).pixmap(46, 46))
+        mark.setPixmap(icon("logo", AQUA, 44).pixmap(44, 44))
         bar(
             mid,
             mark,
@@ -174,8 +255,12 @@ class Window(QMainWindow, Results):
             label("v" + __version__ + "    /    本地内核就绪", "accent"),
         )
         mid.addWidget(label("PCB 板级电流采样误差分析与 Kelvin 取样点优化工具"))
-        mid.addSpacing(12)
+        mid.addSpacing(4)
         a, b = panel()
+        b.setContentsMargins(0, 0, 0, 0)
+        b.setSpacing(6)
+        a.setMinimumWidth(205)
+        a.setMaximumWidth(270)
         b.addWidget(label("开始工作", "accent"))
         for text, key, fn in [
             ("打开 PCB 工程    Ctrl+O", "open", self.choose),
@@ -188,16 +273,41 @@ class Window(QMainWindow, Results):
             b.addWidget(btn)
         b.addStretch()
         d, e = panel()
-        e.addWidget(label("公开示例    /    载入后运行真实求解", "accent"))
-        for i, name in enumerate(DEMO):
-            btn = button("0" + str(i + 1) + "      " + name, lambda i=i: self.demo(i))
-            btn.setObjectName("demo")
-            e.addWidget(btn)
+        e.setContentsMargins(0, 0, 0, 0)
+        e.setSpacing(6)
+        self.demo_buttons = {}
+        for g_idx, (group_key, group_title) in enumerate(DEMO_GROUPS):
+            if g_idx:
+                e.addSpacing(6)
+            e.addWidget(
+                label(
+                    group_title,
+                    "accent" if group_key == "showcase" else "section_muted",
+                )
+            )
+            for i, spec in enumerate(DEMOS):
+                if spec["group"] != group_key:
+                    continue
+                btn = button(
+                    f"0{i + 1}      {spec['title']}",
+                    lambda i=i: self.demo(i),
+                )
+                btn.setObjectName(
+                    "demo_featured" if group_key == "showcase" else "demo"
+                )
+                btn.setToolTip(spec["tip"])
+                e.addWidget(btn)
+                self.demo_buttons[spec["key"]] = btn
         e.addStretch()
-        bar(mid, a, d).setSpacing(24)
+        cols = QHBoxLayout()
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(24)
+        cols.addWidget(a, 1)
+        cols.addWidget(d, 2)
+        mid.addLayout(cols)
         bar(mid, label("最近打开", "accent"), None, button("使用说明   F1", self.help))
         self.history = QListWidget()
-        self.history.setFixedHeight(94)
+        self.history.setFixedHeight(84)
         self.history.itemActivated.connect(lambda item: self.open_path(item.text()))
         mid.addWidget(self.history)
         mid.addWidget(label("也可以拖入 .eprj3、完整工程目录或 .kscope 分析项目"))
@@ -437,8 +547,27 @@ class Window(QMainWindow, Results):
             )
             self.tools.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonIconOnly)
         action(3, "恢复布局", self.reset_layout, "Ctrl+0")
-        for i, name in enumerate(DEMO):
-            action(4, name, lambda i=i: self.demo(i))
+        self.demo_menu = menus[4]
+        self.demo_actions = {}
+        for g_idx, (group_key, group_title) in enumerate(DEMO_GROUPS):
+            if g_idx:
+                menus[4].addSeparator()
+            header = QWidgetAction(self)
+            header.setText(group_title)
+            header.setEnabled(False)
+            header.setDefaultWidget(
+                label(
+                    group_title,
+                    "menu_section" if group_key == "showcase" else "menu_section_muted",
+                )
+            )
+            menus[4].addAction(header)
+            for i, spec in enumerate(DEMOS):
+                if spec["group"] != group_key:
+                    continue
+                act = action(4, spec["title"], lambda i=i: self.demo(i))
+                act.setToolTip(spec["tip"])
+                self.demo_actions[spec["key"]] = act
         action(5, "使用说明", self.help, "F1")
         QShortcut("Esc", self, activated=self.end_pick)
 
@@ -665,23 +794,31 @@ class Window(QMainWindow, Results):
 
     def demo(self, i):
         try:
+            if isinstance(i, str):
+                matches = [k for k, item in enumerate(DEMOS) if item["key"] == i]
+                if not matches:
+                    raise KeyError(f"未知示例: {i}")
+                idx = matches[0]
+            elif isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(DEMOS):
+                idx = i
+            else:
+                raise IndexError(f"无效示例索引: {i!r}")
+            spec = DEMOS[idx]
             root = examples()
-            path, config = [
-                ("fem/K01-Bar", "dc/bar.json"),
-                ("fem/KS-Layers", "dc/dual.json"),
-                ("revision/before", "revision/config.json"),
-            ][i]
-            self.open_path(
-                root / path,
-                config=read(root / config),
-                source="公开合成示例 · 参考参数",
-                demo=i,
-                **(
-                    {"after": str(root / "revision/after"), "refine": 0.08}
-                    if i == 2
-                    else {}
-                ),
-            )
+            extra = {
+                "config": read(root / spec["config"]),
+                "source": spec["source"],
+                "demo": spec["key"],
+            }
+            if spec.get("proof"):
+                extra["proof"] = str((root / spec["proof"]).resolve())
+            if spec.get("after"):
+                extra["after"] = str((root / spec["after"]).resolve())
+            if spec.get("after_proof"):
+                extra["after_proof"] = str((root / spec["after_proof"]).resolve())
+            if spec.get("refine") is not None:
+                extra["refine"] = spec["refine"]
+            self.open_path(root / spec["path"], **extra)
         except (
             OSError,
             ValueError,
@@ -1639,7 +1776,7 @@ class Window(QMainWindow, Results):
             return
         if kind != "solve" and c.get("engine") != "differential":
             self.fail(
-                "优化与对比需要差分工况。请在配置中选择多层差分，或载入第三个示例。"
+                "优化与对比需要差分工况。请在配置中选择多层差分，或载入真实 PCB 示范 / 改线基准示例。"
             )
             return
         self.start(kind)

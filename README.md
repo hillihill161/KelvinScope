@@ -4,7 +4,7 @@ KelvinScope 0.8.0 离线读取嘉立创 EDA 专业版 `.eprj3` 文件夹工程�
 
 ## Windows 桌面版
 
-完整解压 Windows x64 本地测试包，双击 `KelvinScope.cmd`。欢迎页选择第三个示例，等待求解完成，选择 5 A 工况，依次点击 **优化**、**对比** 和 **导出**。三组公开示例均在本机计算。原始工程只读，Ctrl+S 将配置与结果保存成独立的 `.kscope` 文件。恢复时仍需原始工程和对应外部凭据。
+完整解压 Windows x64 本地测试包，双击 `KelvinScope.cmd`。欢迎页将内置示例分为 **真实 PCB 示范（推荐先试）** 与 **数值与算法验证基准** 两组：推荐先体验三联真实示范——① **开尔文采样示范板 / 错接优化与改板对比**（单路 2512 共铜错接 → 开尔文改线），② **双路共地采样板 / 跨通道串扰与消耦改板**（双路共地回流串扰矩阵 → 四线消耦改板），③ **4 层 INA219 功耗板 / 真实多层场图与取样优化**（自动携带同版 4.1.126 Gerber 覆铜凭据）。全部 6 个公开示例均在本机离线计算。原始工程只读，Ctrl+S 将配置与结果保存成独立的 `.kscope` 文件。恢复时仍需原始工程和对应外部凭据。
 
 开发版完成下方安装后，在项目目录双击同名脚本，或运行 `.\.venv\Scripts\python.exe -B -X utf8 -m kelvinscope.gui`。已有独立 Python 环境也可通过 `python -m pip install -e ".[desktop]"` 安装。桌面模块使用 PySide6 Essentials 和 Qt 原生画布，求解及改板复算由独立进程调用原 CLI。命令行基础安装仍可独立使用。
 
@@ -33,13 +33,16 @@ python -m venv .venv
 
 演示新建 `runs/demo-*`，入口为其中的 `index.html`。每次运行保留独立结果，工程输入只读。
 
-| 自带案例 | 检查内容 |
-|---|---|
-| [矩形铜条](examples/fem/K01-Bar/) | 0.5 mΩ 解析参考与有限元交叉核对 |
-| [双通道试片](examples/fem/KS-Layers/) | 共用载流铜段的响应矩阵与零电流耦合 |
-| [改线前后工程](examples/revision/README.md) | 推荐点优化、单条实际走线修改及独立复算 |
+| 分组 | 自带示例 | 检查内容 |
+|---|---|---|
+| **真实 PCB 示范（推荐先试）** | [开尔文采样示范板](examples/showcase/kelvin-shunt-demo/README.md) | 原创双层 5 mΩ 2512 + INA240A1D 示范板（`before/` 共铜错接 vs `after/` 四线开尔文引出），预绑定改板工程，离线一键走通求解、优化与改板对比闭环 |
+| **真实 PCB 示范（推荐先试）** | [双路共地采样板](examples/showcase/dual-shunt-crosstalk/README.md) | 原创双层双路 5 mΩ 2512 + 双 INA240A1D 共地回流示范板（`before/` 共地串扰 vs `after/` 四线消耦），预绑定改板工程，离线演示跨通道响应矩阵、零流串扰消除与改板对比 |
+| **真实 PCB 示范（推荐先试）** | [4 层 INA219 功耗板 (B41)](examples/showcase/b41-ina219/README.md) | 第三方 MIT 开源 4 层板（`dreamnotenough/wish2board`，`INA219 + R10 0.10 Ω`），附 4.1.126 Gerber 覆铜凭据（`pour-proof.json`）与显式 `assumption` 工况，用于多层场图与局部取样优化的数值模型演示（无实板校准） |
+| 数值与算法验证基准 | [基准 1：矩形铜条](examples/fem/K01-Bar/) | 0.5 mΩ 解析参考与有限元交叉核对 |
+| 数值与算法验证基准 | [基准 2：双通道试片](examples/fem/KS-Layers/) | 共用载流铜段的响应矩阵与零电流耦合 |
+| 数值与算法验证基准 | [基准 3：极简改线夹具](examples/revision/README.md) | 推荐点优化、单条实际走线修改及独立复算 |
 
-自带案例是合成数值测试工程，未做客户端 DRC 和实板测量，不能作为投产依据。三例演示不需要 EDA 客户端或网络。
+**致谢与边界说明**：`examples/showcase/kelvin-shunt-demo/` 与 `examples/showcase/dual-shunt-crosstalk/` 为 KelvinScope 原创示范板；`examples/showcase/b41-ina219/` 源自开源项目 `dreamnotenough/wish2board`（MIT 许可证，`Copyright (c) 2026 dreamnotenough`，完整许可文本见 [LICENSE.md](examples/showcase/b41-ina219/LICENSE.md)）；后三例为合成数值算法基准夹具。**所有示范板与验证基准均仅属数值模型验证，采用显式声明的材料、叠层、接触区与激励假设，未做实板物理测量校准，不能直接作为投产依据。**上述示例均可离线运行，无需 EDA 客户端或网络。
 
 ## 命令行
 
@@ -104,5 +107,5 @@ python -m venv .venv
 - 不支持的导电图元、缺失或过期的覆铜、网络接触冲突均保留可定位诊断。DRC 通过不能代替铜区和端口重建验证，部分旧板仍会被拒算。
 - 网格末两档变化门槛为 1%，KCL 和功率闭合门槛为 `1e-8`。这些检查不能证明相对真实物理模型的绝对误差。
 - 推荐文件会回到原场核对坐标、响应及冗余读数。SHA-256 用于检测输入变化及意外损坏，不提供签名认证。
-- 本仓库采用 [MIT 许可证](LICENSE)。源码候选包与便携包仅包含 KelvinScope 自身代码与合成示例，不含任何第三方 `.eprj3` 样本或私人工程；便携包内置运行时与依赖均保留原始许可声明（见 `portable/THIRD-PARTY-NOTICES.md`）。
+- 本仓库本体源码采用 [MIT 许可证](LICENSE)。源码候选包与便携包仅包含 KelvinScope 自身代码、原创示范板（`examples/showcase/kelvin-shunt-demo/`、`examples/showcase/dual-shunt-crosstalk/`）、合成算法基准及已署名并完整保留 MIT 许可证的第三方开源示范工程（`examples/showcase/b41-ina219/`，来源 `dreamnotenough/wish2board`），不含其他第三方 `.eprj3` 样本或私人工程；便携包内置运行时、依赖与第三方示范工程均保留原始许可声明（见 `portable/THIRD-PARTY-NOTICES.md`）。
 - 外部开源工程（如 `KS-GH-019`）与私人工程（如 `FOC_1123_R02`）的定量闭环均基于显式声明的 `assumption` 铜厚、接触区与激励条件，**尚无实板物理测量校准**，不得将模型预测等同于实测结果。

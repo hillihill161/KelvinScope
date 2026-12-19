@@ -26,7 +26,55 @@ def test_source_package_manifest_and_exclusions(tmp_path):
     )
     assert files["tools/LICENSE.APACHE"] == (ROOT / "tools/LICENSE.APACHE").read_bytes()
     assert "examples/fem/K01-Bar/K01-Bar.eprj3" in files
-    assert all(not ({".venv", ".work", "outputs", "__pycache__"} & set(name.split("/"))) for name in files)
+    expected_showcase = {
+        "examples/showcase/kelvin-shunt-demo/README.md",
+        "examples/showcase/kelvin-shunt-demo/config.json",
+        "examples/showcase/kelvin-shunt-demo/solve-config.json",
+        "examples/showcase/kelvin-shunt-demo/before/kelvin-shunt-demo.eprj3",
+        "examples/showcase/kelvin-shunt-demo/before/pcb/PCB1.epcb2",
+        "examples/showcase/kelvin-shunt-demo/before/sch/Schematic1/P1.esch2",
+        "examples/showcase/kelvin-shunt-demo/before/sch/Schematic1/Schematic1.ecfg",
+        "examples/showcase/kelvin-shunt-demo/after/kelvin-shunt-demo.eprj3",
+        "examples/showcase/kelvin-shunt-demo/after/pcb/PCB1.epcb2",
+        "examples/showcase/kelvin-shunt-demo/after/sch/Schematic1/P1.esch2",
+        "examples/showcase/kelvin-shunt-demo/after/sch/Schematic1/Schematic1.ecfg",
+        "examples/showcase/dual-shunt-crosstalk/README.md",
+        "examples/showcase/dual-shunt-crosstalk/config.json",
+        "examples/showcase/dual-shunt-crosstalk/solve-config.json",
+        "examples/showcase/dual-shunt-crosstalk/before/dual-shunt-crosstalk.eprj3",
+        "examples/showcase/dual-shunt-crosstalk/before/pcb/PCB1.epcb2",
+        "examples/showcase/dual-shunt-crosstalk/before/sch/Schematic1/P1.esch2",
+        "examples/showcase/dual-shunt-crosstalk/before/sch/Schematic1/Schematic1.ecfg",
+        "examples/showcase/dual-shunt-crosstalk/after/dual-shunt-crosstalk.eprj3",
+        "examples/showcase/dual-shunt-crosstalk/after/pcb/PCB1.epcb2",
+        "examples/showcase/dual-shunt-crosstalk/after/sch/Schematic1/P1.esch2",
+        "examples/showcase/dual-shunt-crosstalk/after/sch/Schematic1/Schematic1.ecfg",
+        "examples/showcase/b41-ina219/LICENSE.md",
+        "examples/showcase/b41-ina219/README.md",
+        "examples/showcase/b41-ina219/config.json",
+        "examples/showcase/b41-ina219/solve-config.json",
+        "examples/showcase/b41-ina219/pour-proof.json",
+        "examples/showcase/b41-ina219/project/B41 低压功耗与温漂记录仪.eprj3",
+        "examples/showcase/b41-ina219/project/pcb/PCB1.epcb2",
+        "examples/showcase/b41-ina219/project/sch/Schematic1/P1.esch2",
+        "examples/showcase/b41-ina219/project/sch/Schematic1/Schematic1.ecfg",
+    }
+    actual_showcase = {
+        name for name in files if name.startswith("examples/showcase/")
+    }
+    assert actual_showcase == expected_showcase
+    assert max(len(files[name]) for name in expected_showcase) < 2 * 1024 * 1024
+    forbidden_parts = {".venv", ".work", "outputs", "__pycache__", "runs", "samples"}
+    forbidden_suffixes = {".kscope", ".zip", ".png", ".jpg", ".jpeg", ".pdf", ".7z"}
+    assert all(not (forbidden_parts & set(name.split("/"))) for name in files)
+    assert all(
+        not any(name.lower().endswith(ext) for ext in forbidden_suffixes)
+        for name in files
+    )
+    assert all(
+        "foc_1123" not in name.lower() and "cyt2bl3" not in name.lower()
+        for name in files
+    )
     target, digest, count = build(tmp_path / "source.zip")
     assert digest == hashlib.sha256(target.read_bytes()).hexdigest()
     assert count == len(files)
@@ -65,6 +113,15 @@ def test_source_package_preserves_all_public_project_documents(tmp_path):
             (b["uuid"], b["blocked"], b["counts"], b["diagnostics"])
             for b in after["pcbs"]
         ]
+    b41_root = extracted / "examples/showcase/b41-ina219"
+    b41_verified = analyze(
+        b41_root / "project", pour_proof=b41_root / "pour-proof.json"
+    )
+    assert b41_verified["pcbs"][0]["blocked"] is False
+    assert any(
+        d.get("code") == "VERIFIED_POURS"
+        for d in b41_verified["pcbs"][0]["diagnostics"]
+    )
 
 
 def test_repository_and_standalone_workflow_must_match(tmp_path):

@@ -1,0 +1,102 @@
+{
+  "engine": "differential",
+  "pcb": "7266b5e7117f654b",
+  "rho_ohm_m": 1.75e-08,
+  "via_plating_um": 20,
+  "stackup": [
+    {
+      "layer": 1,
+      "z_mm": 0.0,
+      "thickness_um": 35
+    },
+    {
+      "layer": 15,
+      "z_mm": 0.2,
+      "thickness_um": 17.5
+    },
+    {
+      "layer": 16,
+      "z_mm": 1.35,
+      "thickness_um": 17.5
+    },
+    {
+      "layer": 2,
+      "z_mm": 1.55,
+      "thickness_um": 35
+    }
+  ],
+  "steps_mm": [
+    0.22
+  ],
+  "adaptive_vertices": [
+    6500,
+    10000,
+    16000,
+    24000
+  ],
+  "channels": [
+    {
+      "name": "INA219_R10",
+      "direction": 1,
+      "polarity": 1,
+      "ohm": 0.1,
+      "sources": [
+        {
+          "ref": "J4",
+          "pad": "1",
+          "net": "SHP",
+          "layer": 1,
+          "weight": 1
+        }
+      ],
+      "sink": {
+        "ref": "J4",
+        "pad": "2",
+        "net": "SHM",
+        "layer": 1
+      },
+      "shunt_in": {
+        "ref": "R10",
+        "pad": "1",
+        "net": "SHP",
+        "layer": 1
+      },
+      "shunt_out": {
+        "ref": "R10",
+        "pad": "2",
+        "net": "SHM",
+        "layer": 1
+      },
+      "sense_plus": {
+        "ref": "U3",
+        "pad": "8",
+        "net": "SHP",
+        "layer": 1
+      },
+      "sense_minus": {
+        "ref": "U3",
+        "pad": "7",
+        "net": "SHM",
+        "layer": 1
+      }
+    }
+  ],
+  "cases_a": [
+    {
+      "INA219_R10": 0.0
+    },
+    {
+      "INA219_R10": 0.05
+    },
+    {
+      "INA219_R10": 0.1
+    },
+    {
+      "INA219_R10": -0.1
+    }
+  ],
+  "origins": {
+    "project": "KS-GH-019 (dreamnotenough/wish2board, MIT) B41 低压功耗与温漂记录仪 4.1.126 隔离复验副本；R10 标称 0.10 Ω（1% 容差未建模）、U3=INA219AIDR (INP=8/SHP, INM=7/SHM)、J4 接线端 (1=SHP, 2=SHM)。",
+    "assumed": "显式 assumption 假设：4 层标准板叠层（L1/L2=35 um、L15/L16=17.5 um、孔壁镀铜 20 um、rho=1.75e-8 ohm·m），整焊盘等电位接触，测试激励 0/50/100/-100 mA，无实板物理测量校准。"
+  }
+}

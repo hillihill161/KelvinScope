@@ -63,7 +63,12 @@ def theme(app):
     QSplitter::handle{background:#2b3947} QSplitter::handle:hover{background:#4cd9e1}
     QMenuBar,QMenu,QToolBar{background:#182330;border:0} QMenuBar::item{padding:4px 10px}
     QMenuBar::item:selected,QMenu::item:selected{background:#29506b}
-    QMenu::item{padding:6px 25px} QToolBar{border-top:1px solid #304151;padding:4px;spacing:4px;border-bottom:1px solid #304151}
+    QMenu::item{padding:6px 25px} QMenu::item:disabled{color:#73889d;background:transparent}
+    QMenu::item:disabled:selected{background:transparent}
+    QMenu::separator{height:1px;background:#2c4051;margin:4px 10px}
+    #menu_section{color:#5cded6;font-weight:600;padding:6px 14px 4px 14px;background:transparent}
+    #menu_section_muted{color:#92acbf;font-weight:600;padding:6px 14px 4px 14px;background:transparent}
+    QToolBar{border-top:1px solid #304151;padding:4px;spacing:4px;border-bottom:1px solid #304151}
     QPushButton,QToolButton{border:1px solid #394958;background:#223141;border-radius:4px;padding:5px 9px}
     QToolButton{border-color:transparent;background:transparent;padding:5px 7px}
     QToolButton:checked,QPushButton:checked{background:#17485c;border-color:#327383}
@@ -86,9 +91,13 @@ def theme(app):
     QScrollBar{background:#13202c} QScrollBar::handle{background:#42566a;border-radius:3px;min-height:22px;min-width:22px}
     QScrollBar:vertical{width:11px} QScrollBar:horizontal{height:11px}
     QScrollBar::add-line,QScrollBar::sub-line{border:none;height:0;width:0}
-    #welcome{background:#101a25} #demo{padding:13px;text-align:left;border:0;border-bottom:1px solid #2c4051;background:#182736;font-size:14px}
-    #demo:hover{background:#234155} #title{font-size:34px;font-weight:600;color:#edf8ff}
-    #muted{color:#92acbf} #accent{font-weight:600;color:#5cded6}
+    #welcome_scroll{background:#101a25;border:0} #welcome{background:#101a25}
+    #demo{padding:10px 13px;text-align:left;border:0;border-bottom:1px solid #2c4051;background:#182736;font-size:13px}
+    #demo:hover{background:#234155}
+    #demo_featured{padding:11px 13px;text-align:left;border:0;border-left:3px solid #38bdb5;border-bottom:1px solid #2c4051;background:#1a2d3f;font-size:13px;font-weight:600}
+    #demo_featured:hover{background:#24455b}
+    #title{font-size:32px;font-weight:600;color:#edf8ff}
+    #muted{color:#92acbf} #accent{font-weight:600;color:#5cded6} #section_muted{font-weight:600;color:#9cb4c7}
     #strip{background:#172331} #strip QPushButton{padding:4px 6px}
     QProgressBar{border:0;background:#172637} QProgressBar::chunk{background:#34c4bf}
     """)
