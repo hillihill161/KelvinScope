@@ -15,6 +15,7 @@ FILES = (
     "docs/批量核验.md",
     "CHANGELOG.md",
     "pyproject.toml",
+    ".gitattributes",
     ".gitignore",
     "requirements-win-amd64-cp314.lock",
     "requirements-build.lock",
