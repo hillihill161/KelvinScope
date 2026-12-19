@@ -47,7 +47,7 @@ from .canvas import AQUA, BLUE, GOLD, GREEN, MODES, RED, Canvas
 from .editor import Editor, add, bar, button, table, template, validate
 from .results import Results, fill, num
 from .service import NAMES, read, remove_save_temp, write
-from .style import icon
+from .style import app_icon, icon
 
 TITLE = "KelvinScope   " + __version__
 DEMO_GROUPS = (
@@ -171,6 +171,7 @@ class Window(QMainWindow, Results):
     def __init__(self, settings=None):
         super().__init__()
         self.setWindowTitle(TITLE)
+        self.setWindowIcon(app_icon())
         self.resize(1340, 780)
         self.settings = settings or QSettings("KelvinScope", "Desktop")
         self.workspace = tempfile.TemporaryDirectory(

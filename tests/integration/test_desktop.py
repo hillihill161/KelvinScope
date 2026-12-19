@@ -812,3 +812,14 @@ def test_showcase_b41_ina219_demo_with_pour_proof(window, tmp_path):
     assert w.board["blocked"] is False
     assert any(d.get("code") == "VERIFIED_POURS" for d in w.board["diagnostics"])
     assert {"solve", "optimize"} <= set(w.results)
+
+
+def test_app_icon_and_windows_app_id(window):
+    from kelvinscope.gui.style import app_icon, set_windows_app_id
+
+    set_windows_app_id()
+    ic = app_icon()
+    assert not ic.isNull()
+    sizes = {(s.width(), s.height()) for s in ic.availableSizes()}
+    assert {(16, 16), (32, 32), (48, 48), (256, 256)} <= sizes
+    assert not window.windowIcon().isNull()

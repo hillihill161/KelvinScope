@@ -1,8 +1,12 @@
 """Qt Fusion 配色与内置线性图标。"""
 
+import sys
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+
+APP_USER_MODEL_ID = "KelvinScope.Desktop"
 
 SYMBOLS = {
     "logo": "M4 4v16M20 4l-8 8 8 8M4 12h8M9 4v4M9 16v4",
@@ -37,6 +41,38 @@ def icon(name, color="#9fb9cd", size=22):
     return QIcon(pix)
 
 
+def app_icon():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect x="2" y="2" width="60" height="60" rx="14" fill="#0f1d2c" stroke="#2c5c6e" stroke-width="2.5"/>'
+        f'<g transform="translate(12 12) scale(1.6667)"><path d="{SYMBOLS["logo"]}" '
+        'stroke="#54e7db" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1"/></g>'
+        "</svg>"
+    ).encode()
+    renderer = QSvgRenderer(svg)
+    result = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        pix = QPixmap(size, size)
+        pix.fill(Qt.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.Antialiasing)
+        renderer.render(painter)
+        painter.end()
+        result.addPixmap(pix)
+    return result
+
+
+def set_windows_app_id(app_id=APP_USER_MODEL_ID):
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except (AttributeError, OSError):
+        pass
+
+
 def theme(app):
     app.setStyle("Fusion")
     pal = QPalette()
@@ -57,7 +93,7 @@ def theme(app):
         pal.setColor(getattr(QPalette, role), QColor(c))
     app.setPalette(pal)
     app.setFont(QFont("Microsoft YaHei UI", 9))
-    app.setWindowIcon(icon("logo", "#54e7db", 48))
+    app.setWindowIcon(app_icon())
     app.setStyleSheet("""
     QWidget{outline:none} QMainWindow, QSplitter{background:#0b121b}
     QSplitter::handle{background:#2b3947} QSplitter::handle:hover{background:#4cd9e1}
