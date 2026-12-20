@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHeaderView
 
+from ..provenance import SOURCE_LABELS, format_source_item
 from .canvas import AQUA, BLUE, RED
 from .editor import ENGINES, ROLES, add, mode, select_pad
 
@@ -74,6 +75,13 @@ class Results:
             ("镀层 µm", cfg.get("via_plating_um")),
             ("网格 mm", ", ".join(map(str, cfg.get("steps_mm", [])))),
         ]
+        for item in self.state.get("source_summary", {}).get("parameters", []):
+            info.append(
+                (
+                    "来源 · " + item["label"],
+                    format_source_item(item) + " · " + SOURCE_LABELS[item["source"]],
+                )
+            )
         if channels:
             info.extend(
                 [
@@ -97,7 +105,7 @@ class Results:
             info,
             "来源说明\n"
             + str(cfg.get("origins", self.state.get("source")))
-            + "\n请核对方向、材料与接触假设。",
+            + "\n请核对方向、材料与接触假设。\n来源摘要中的依据与分类用于追溯，不改变求解公式。",
             1,
         )
         for t in (self.matrix, self.mesh, self.contrib, self.ranks, self.compare_table):

@@ -6,6 +6,7 @@ from conftest import fill, head, pad, record
 
 from kelvinscope.api import analyze
 from kelvinscope.dc import DCError, response, solve_board
+from kelvinscope.dc.instrumentation import Recorder, collect
 
 
 def strip(factory, width=100, extra=()):
@@ -97,6 +98,20 @@ def test_more_channels_reuse_same_electrode(factory):
     assert case["checks"]["sink_a"] == pytest.approx(0, abs=1e-12)
     assert case["checks"]["copper_power_w"] == pytest.approx(0.002)
     assert case["indicated_a"] == pytest.approx([2.5, -3, 1])
+
+
+def test_network_response_reuses_factorization_for_all_right_hand_sides(factory):
+    recorder = Recorder()
+    with collect(recorder):
+        result = solve_board(strip(factory), settings())
+
+    counts = recorder.snapshot()["operation_counts"]
+    expected = sum(len(level["units"]) + len(level["cases"]) for level in result["levels"])
+    assert result["status"] == "stable"
+    assert counts["matrix_rebuilds"] == len(result["levels"])
+    assert counts["matrix_factorizations"] == len(result["levels"])
+    assert counts["factor_solve_calls"] == expected
+    assert counts["right_hand_sides"] == expected
 
 
 def test_near_sense_and_unconverged_mesh(factory):

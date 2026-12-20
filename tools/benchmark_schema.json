@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kelvinscope.benchmark-summary.1",
+  "title": "KelvinScope 共用性能与数值质量基准汇总",
+  "type": "object",
+  "required": ["schema", "scope", "software", "source_fingerprint", "run_configuration", "cases"],
+  "properties": {
+    "schema": {"const": "kelvinscope.benchmark.1"},
+    "scope": {"enum": ["public", "private"]},
+    "software": {"type": "object", "required": ["kelvinscope", "python", "numpy", "scipy", "shapely"]},
+    "source_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "run_configuration": {
+      "type": "object",
+      "required": ["repetitions", "runner_concurrency", "thread_environment", "mesh_settings"]
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "operation", "input_summary", "performance", "numerical_quality", "runs"],
+        "properties": {
+          "id": {"type": "string"},
+          "operation": {"enum": ["solve", "optimize"]},
+          "input_summary": {
+            "type": "object",
+            "required": ["project_files", "project_digest", "config_digest", "source_fingerprint"]
+          },
+          "performance": {
+            "type": "object",
+            "required": ["runtime_median_seconds", "peak_working_set_median_bytes", "stage_median_seconds"]
+          },
+          "inventory": {
+            "type": "object",
+            "required": ["thread_settings", "concurrency", "excitation_count", "probe_count", "levels"]
+          },
+          "numerical_quality": {
+            "type": "object",
+            "required": ["analytical_relative_error", "kcl_max_per_a", "port_current_balance_max_per_a", "power_relative_error_max", "superposition_max_a", "target_quantity_mesh_changes", "attribution_closure_max_ma_per_a", "candidate_order"]
+          },
+          "runs": {"type": "array", "minItems": 1}
+        }
+      }
+    }
+  }
+}

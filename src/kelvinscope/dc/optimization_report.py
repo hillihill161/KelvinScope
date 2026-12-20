@@ -11,6 +11,7 @@ from .. import __version__
 from ..api import _write, serialize
 from ..parser import check_output, loads, project_entry
 from ..proof import digest
+from ..provenance import build_source_summary, source_html
 from .model import DCError
 from .optimization import SIDES, optimize_project
 
@@ -209,9 +210,16 @@ def export_optimization(data, folder):
         _write(folder / (file + ".json"), serialize(obj))
     tables(data, folder)
     _write(folder / "optimization.json", raw)
-    _write(
-        folder / "index.html", html.replace("DATA_BLOCK", raw.replace("<", "\\u003c"))
+    page = html.replace("DATA_BLOCK", raw.replace("<", "\\u003c"))
+    page = page.replace(
+        "</body>", source_html(data.get("source_summary")) + "</body>"
     )
+    page = (
+        page.replace("</html>", source_html(data.get("source_summary")) + "</html>")
+        if "</body>" not in page
+        else page
+    )
+    _write(folder / "index.html", page)
 
 
 def command(path, config, output, *, pour_proof=None):
@@ -238,6 +246,7 @@ def command(path, config, output, *, pour_proof=None):
             "error": error,
             "input": error.get("input"),
         }
+        data["source_summary"] = build_source_summary(config=cfg, result=data)
         print(str(e), file=sys.stderr)
         export_optimization(data, output)
         return (

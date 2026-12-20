@@ -13,6 +13,7 @@ from .. import __version__
 from .adaptive import refine_to
 from .attribution import decompose, probe_functionals
 from .fem import conductance, mesh_contacts
+from .instrumentation import begin, end, factorize, stage, to_list
 from .model import DCError, scalar
 from .network import TOL
 from .sampling import build, keys
@@ -65,7 +66,7 @@ def assemble(m, cfg, mesh, scale, *, for_refinement=False):
     keep = np.ones(n, dtype=bool)
     keep[list(grounds.values())] = False
     try:
-        solver = splu(mat[keep][:, keep].tocsc())
+        solver = factorize(splu, mat[keep][:, keep].tocsc())
     except RuntimeError as e:
         raise DCError("SINGULAR", "分层方程奇异，请检查接触与端口") from e
 
@@ -115,11 +116,13 @@ def assemble(m, cfg, mesh, scale, *, for_refinement=False):
             )
             if store:
                 density = field * 0.001 / (cfg["rho_ohm_m"] * scale["rho"])
+                field_started = begin("field_serialization")
                 fields.append(
-                    {"v": values.tolist(), "j_a_mm2": density.tolist()}
+                    {"v": to_list(values), "j_a_mm2": to_list(density)}
                     if np.any(values)
                     else None
                 )
+                end(field_started)
         via = []
         for w in walls:
             drop = float(v[w["a"]] - v[w["b"]])
@@ -203,11 +206,11 @@ def assemble(m, cfg, mesh, scale, *, for_refinement=False):
             "shunt_w": shunt_loss,
             "layer_w": plane,
             "barrel_w": barrel_loss,
-            "electrode_a": out[ends].tolist(),
-            "electrode_v": v[ends].tolist(),
+            "electrode_a": to_list(out[ends]),
+            "electrode_v": to_list(v[ends]),
         }
         solution = {
-            "actual_a": actual.tolist(),
+            "actual_a": to_list(actual),
             "indicated_a": [r["indicated_a"] for r in readings],
             "readings": readings,
             "checks": checks,
@@ -221,10 +224,12 @@ def assemble(m, cfg, mesh, scale, *, for_refinement=False):
 
     def attribute(potentials, matrix):
         if "adaptive_vertices" in cfg:
+            with stage("error_attribution"):
+                return decompose(mat, solver, keep, labels, patches, walls, shunts, probes,
+                                 channels, potentials, matrix, correct=correct)
+        with stage("error_attribution"):
             return decompose(mat, solver, keep, labels, patches, walls, shunts, probes,
-                             channels, potentials, matrix, correct=correct)
-        return decompose(mat, solver, keep, labels, patches, walls, shunts, probes,
-                         channels, potentials, matrix)
+                             channels, potentials, matrix)
 
     return solve, {
         "nodes": n,
@@ -266,8 +271,8 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
     if variation is not None:
         return {
             "scale": scale,
-            "matrix": matrix.tolist(),
-            "gain_error_pct": (100 * gains).tolist(),
+            "matrix": to_list(matrix),
+            "gain_error_pct": to_list(100 * gains),
             "coupling_ma_per_a": coupling,
         }
     cases = []
@@ -279,7 +284,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
         diff = float(abs(pred - direct["indicated_a"]).max())
         if not np.isfinite(diff) or diff > TOL * float(abs(currents).max()):
             raise DCError("SUPERPOSITION", "直接解与矩阵预测不符")
-        direct.update(predicted_a=pred.tolist(), difference_a=diff)
+        direct.update(predicted_a=to_list(pred), difference_a=diff)
         cases.append(direct)
     peaks = {
         key: max(sol["checks"][key] for sol in units + cases)
@@ -290,10 +295,10 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
         step_mm=step,
         cells=sum(len(p.tri) for p in patches),
         vertices=sum(len(p.xy) for p in patches),
-        matrix=matrix.tolist(),
+        matrix=to_list(matrix),
         units=units,
         cases=cases,
-        gain_error_pct=(100 * gains).tolist(),
+        gain_error_pct=to_list(100 * gains),
         coupling_ma_per_a=coupling,
         max_difference_a=max(c["difference_a"] for c in cases),
         relative_change=None,
@@ -306,19 +311,21 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
         capture(patches, np.column_stack(potentials))
     if final:
         row["attribution"], contributions = attribute(potentials, matrix)
+        field_started = begin("field_serialization")
         for idx, p in enumerate(patches):
             field.append(
                 {
                     "layer": p.island["layer"],
                     "net": p.island["net"],
                     "island": p.island["id"],
-                    "xy_mm": p.xy.tolist(),
-                    "triangles": p.tri.tolist(),
-                    "ideal_triangles": np.flatnonzero(p.ideal).tolist(),
+                    "xy_mm": to_list(p.xy),
+                    "triangles": to_list(p.tri),
+                    "ideal_triangles": to_list(np.flatnonzero(p.ideal)),
                     "units": [col[idx] for col in columns],
                     "error_ma_per_a": contributions[idx],
                 }
             )
+        end(field_started)
     return row, field
 
 

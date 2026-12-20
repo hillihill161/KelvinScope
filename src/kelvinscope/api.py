@@ -9,11 +9,12 @@ from shapely.geometry.base import BaseGeometry
 
 from . import __version__
 from .board import Builder, schematic_index
-from .connectivity import connect
+from .connectivity import connect, review_opens
 from .detection import detect
 from .geometry import GRID, MIL, QUAD, SAG
 from .parser import issue, read_project
 from .proof import read_proof
+from .provenance import build_source_summary, source_html
 
 
 def analyze(
@@ -22,10 +23,19 @@ def analyze(
     pcb: str | None = None,
     *,
     pour_proof: str | Path | None = None,
+    review_connectivity: bool = False,
 ) -> dict:
-    """读取全部 PCB 或指定的一个对象。返回的数据保留本机 Shapely 几何。"""
-    project, docs = read_project(path)
-    sch = schematic_index(project, docs)
+    """读取全部 PCB 或指定板，保留 Shapely 几何。
+
+    review_connectivity 仅附加未采信缓存的 OPEN 对照证据，不改变导电区。
+    """
+    from .dc.instrumentation import count, stage
+
+    with stage("project_read"):
+        project, docs = read_project(path)
+    count("project_reads")
+    with stage("schematic_index"):
+        sch = schematic_index(project, docs)
     result = {
         "schema": 1,
         "version": __version__,
@@ -110,7 +120,16 @@ def analyze(
                 reference = prepare(builder)
             except CAM_ERRORS as exc:
                 issue(builder.log, "LEGACY_CAM", f"单文件工程覆铜未采信 · {exc}", d.src)
-        board = connect(builder.build())
+        if review_connectivity and d.editor is None:
+            builder.review_candidates = {}
+        with stage("board_build"):
+            source_board = builder.build()
+        with stage("connectivity"):
+            board = connect(source_board)
+        count("connectivity_builds")
+        if builder.review_candidates:
+            board["open_review"] = review_opens(board, builder.review_candidates)
+            builder.review_candidates = None
         if reference is not None:
             try:
                 complete(board, reference)
@@ -143,6 +162,12 @@ def analyze(
             reconcile_pins(board)
         finish_board(board, project, docs, options.get(d.id, {}))
         result["pcbs"].append(board)
+    if len(result["pcbs"]) == 1:
+        result["source_summary"] = build_source_summary(
+            result["pcbs"][0], config or {}
+        )
+    else:
+        result["source_summary"] = build_source_summary(config=config or {})
     return result
 
 
@@ -201,13 +226,18 @@ def encode(value):
 
 
 def serialize(result):
-    return json.dumps(
-        result,
-        ensure_ascii=False,
-        allow_nan=False,
-        default=encode,
-        separators=(",", ":"),
-    )
+    from .dc.instrumentation import count, stage
+
+    with stage("json_serialization"):
+        data = json.dumps(
+            result,
+            ensure_ascii=False,
+            allow_nan=False,
+            default=encode,
+            separators=(",", ":"),
+        )
+    count("json_serializations")
+    return data
 
 
 def _write(target: Path, text: str) -> None:
@@ -228,7 +258,10 @@ def export(result: dict, folder: str | Path, html: bool = False) -> None:
     _write(folder / "project.json", data)
     if html:
         template = Path(__file__).with_name("viewer.html").read_text("utf-8")
+        page = template.replace("DATA_BLOCK", data.replace("<", "\\u003c"))
+        page = page.replace("</body>", source_html(result.get("source_summary")) + "</body>")
+        page = page.replace("</html>", source_html(result.get("source_summary")) + "</html>") if "</body>" not in page else page
         _write(
             folder / "index.html",
-            template.replace("DATA_BLOCK", data.replace("<", "\\u003c")),
+            page,
         )

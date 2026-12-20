@@ -12,6 +12,8 @@ from .. import __version__
 from ..api import analyze, serialize
 from ..parser import check_output, loads, project_entry
 from ..proof import digest
+from ..provenance import build_source_summary, source_html
+from .instrumentation import to_list
 from .model import DCError
 from .network import TOL
 from .optimization import variants
@@ -95,7 +97,8 @@ def prepare(old,new,cfg,rec,*,before_proof=None,after_proof=None,mapping=None,pc
               "paths": paths,"inputs": [p,q],"config_digest": digest(cfg),"recommendation_digest": digest(rec),
               "configs": [cfg,changed],"mapping": mapping,"unrelated": sorted(set(unrelated)),"groups": [],"rows": [],
               "track_counts": diff["track_counts"],"via_changes": diff["via_changes"],
-              "pickup_changes": pickup_changes}
+              "pickup_changes": pickup_changes,
+              "source_summary": build_source_summary(before, cfg)}
     return (before,after),meta,diff
 
 
@@ -381,7 +384,7 @@ def evaluate(meta,rec,folders,boards):
                     "prediction_scope": ("baseline" if rc["predicted"] is None else
                                          "candidate" if meta["pickup_changes"][c["name"]]
                                          else "reference_only"),
-                    "matrix": [last[0]["matrix"][i], predicted_response.tolist(), last[1]["matrix"][i]],
+                    "matrix": [last[0]["matrix"][i], to_list(predicted_response), last[1]["matrix"][i]],
                     "gain_pct": [last[0]["gain_error_pct"][i], 100 * (predicted_response[i] - 1), last[1]["gain_error_pct"][i]],
                     "coupling": [last[0]["coupling_ma_per_a"][i],
                                  [None if k == i else float(v * 1000) for k, v in enumerate(predicted_response)],
@@ -427,7 +430,10 @@ def save(out,meta,diff):
             writer.writeheader()
             writer.writerows(meta["rows"])
     html=Path(__file__).with_name("comparison.html").read_text("utf8")
-    (out/"index.html").write_text(html.replace("COMPARE_DATA",serialize([meta,diff]).replace("<","\\u003c")),"utf8")
+    page = html.replace("COMPARE_DATA", serialize([meta, diff]).replace("<", "\\u003c"))
+    page = page.replace("</body>", source_html(meta.get("source_summary")) + "</body>")
+    page = page.replace("</html>", source_html(meta.get("source_summary")) + "</html>") if "</body>" not in page else page
+    (out/"index.html").write_text(page, "utf8")
 
 
 def command(args):

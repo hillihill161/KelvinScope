@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+import struct
 import sys
 import time
 import zipfile
@@ -14,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import __version__
+from ..provenance import SOURCE_LABELS, build_source_summary, format_source_item
 
 RESULT = {
     "solve": "dc.json",
@@ -230,6 +232,66 @@ def input_locations(s, target):
     return result
 
 
+def _port_shapes(board):
+    """仅端口预检所需的原始几何，顺序与当前板的显示索引一致。"""
+    yield board, "outline"
+    for item in board["islands"]:
+        yield item, "geometry"
+    for item in board["primitives"]:
+        if item["type"] == "PAD":
+            yield item, "geometry"
+    for item in board["pads"] + board["vias"]:
+        if item["plated"]:
+            yield item, "drill"
+
+
+_SHAPE = struct.Struct("<dQ")
+
+
+def cache_ports(board, path):
+    """仅存于本轮任务目录。画布的浮点路径不能代替精确铜面。"""
+    import shapely as sh
+
+    with path.open("xb") as stream:
+        for obj, key in _port_shapes(board):
+            g = obj[key]
+            data = g.wkb
+            stream.write(_SHAPE.pack(sh.get_precision(g), len(data)))
+            stream.write(data)
+    board["ports_sha256"] = sha(path)
+
+
+def port_review(board, path, config, contact):
+    import shapely as sh
+
+    from .preflight import check_ports
+
+    # 临时副本只用于模型端口检查，不修改画布对象，也不写入会话。
+    model = board.copy()
+    for group in ("pads", "vias", "primitives", "islands"):
+        model[group] = [item.copy() for item in board[group]]
+    try:
+        if sha(path) != board.get("ports_sha256"):
+            raise ValueError("临时端口几何与当前板不匹配，请重新打开工程")
+        with path.open("rb") as stream:
+            for obj, key in _port_shapes(model):
+                precision, length = _SHAPE.unpack(stream.read(_SHAPE.size))
+                shape = sh.from_wkb(stream.read(length))
+                obj[key] = (
+                    sh.set_precision(shape, precision, mode="pointwise")
+                    if precision
+                    else shape
+                )
+    except (OSError, struct.error, sh.GEOSException, ValueError, OverflowError) as exc:
+        return {
+            "status": "NEEDS_REVIEW",
+            "code": "PORT_CACHE",
+            "message": f"无法复核端口几何 · {exc}",
+            "location": board["uuid"],
+        }
+    return check_ports(model, config, contact)
+
+
 def compact_board(board, root):
     """只缓存显示路径。精确几何始终由内核从工程构建。"""
     import shapely as sh
@@ -268,6 +330,14 @@ def compact_board(board, root):
             "uuid",
             "name",
             "board",
+            "source",
+            "edit_version",
+            "input_sha256",
+            "ports_sha256",
+            "open_review",
+            "stages",
+            "status",
+            "review_status",
             "stack",
             "size_mm",
             "components",
@@ -294,6 +364,7 @@ def compact_board(board, root):
 def load(s, root, validate_explicit_proof=False):
     from ..api import analyze, serialize
     from ..chains import candidate, identify
+    from ..proof import digest
 
     p = entry(s["path"])
     proof = s.get("proof") or None
@@ -303,7 +374,9 @@ def load(s, root, validate_explicit_proof=False):
     print(f"文件读取与摘要核验完成 · {time.perf_counter() - read_started:.3f} s", flush=True)
     parse_started = time.perf_counter()
     print("解析与几何构建中", flush=True)
-    data = analyze(p, pcb=s.get("pcb") if proof else None, pour_proof=proof)
+    data = analyze(
+        p, pcb=s.get("pcb") if proof else None, pour_proof=proof, review_connectivity=True
+    )
     print(f"解析与几何构建完成 · {time.perf_counter() - parse_started:.3f} s", flush=True)
     boards = data["pcbs"]
     if not boards:
@@ -316,15 +389,15 @@ def load(s, root, validate_explicit_proof=False):
     )
     if len(matched) != 1:
         raise ValueError("配置与当前板不匹配，请重新选择 PCB")
-    b = matched[0]
+    selected = matched[0]
     if validate_explicit_proof and proof:
         bad = next(
-            (d for d in b["diagnostics"] if d.get("code") == "BAD_POUR_PROOF"),
+            (d for d in selected["diagnostics"] if d.get("code") == "BAD_POUR_PROOF"),
             None,
         )
         if bad:
             raise CredentialRequired("proof", proof, bad["message"])
-    s.update(path=str(p), pcb=b["uuid"], name=data["project"]["name"])
+    s.update(path=str(p), pcb=selected["uuid"], name=data["project"]["name"])
     stamp_started = time.perf_counter()
     s["stamps"] = stamps(s)
     if (
@@ -336,13 +409,20 @@ def load(s, root, validate_explicit_proof=False):
     if data["project"]["files"] != s["stamps"][0]["files"]:
         raise ValueError("解析期间工程已变化，请重新打开")
     if s.get("nets"):
-        info = identify(dict(data, pcbs=[b]), read(s.pop("nets")))
+        info = identify(dict(data, pcbs=[selected]), read(s.pop("nets")))
         s["identified"] = candidate(info)
     result = {"projectDiagnostics": data["project"]["diagnostics"], "boards": []}
+    selected["input_sha256"] = digest(data["project"]["files"])
+    if not selected["blocked"] and selected["outline"] is not None:
+        cache_ports(selected, root / "ports.bin")
     cache_started = time.perf_counter()
     print("生成显示缓存", flush=True)
     for i, b in enumerate(boards):
         result["boards"].append(compact_board(b, root / f"board{i}.bin"))
+    if s.get("config"):
+        s["source_summary"] = build_source_summary(
+            selected, s.get("config"), state=s
+        )
     (root / "boards.json").write_text(serialize(result), "utf8")
     print(f"显示缓存生成完成 · {time.perf_counter() - cache_started:.3f} s", flush=True)
 
@@ -439,6 +519,9 @@ def compute(kind, s, dirs, root):
             )
         raise ValueError("输入不完整，见求解日志")
     data = read(result)
+    data["source_summary"] = s.get("source_summary") or build_source_summary(
+        config=cfg, state=s, result=data
+    )
     if rc == 2 or data.get("status") == "rejected":
         err = data.get("error", {})
         raise ValueError(f"{err.get('code')} · {err.get('message')} {str(err)[:500]}")
@@ -476,6 +559,8 @@ def save(s, dirs, target, root):
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=2) as z:
         manifest = {}
         state = dict(s)
+        # source_summary 是本轮运行时/导出摘要，不改变 session.1 的持久化字段。
+        state.pop("source_summary", None)
         state["locations"] = input_locations(s, target)
         if stale_inputs:
             state["changed"] = True
@@ -611,7 +696,19 @@ def export(s, dirs, target, root):
         '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>KelvinScope · 分析记录</title><style>body{background:#0d1723;color:#deebf5;font:16px/1.6 Microsoft YaHei,sans-serif;max-width:1120px;margin:3em auto;padding:0 2em}a,h2{color:#51d6de}img{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>',
         f"<h1>KelvinScope {__version__}　{esc(s['name'])}</h1><p>PCB · {esc(s['board_name'])}　{esc(s['summary'])}</p><p>含私人设计信息，请谨慎分享。直流离散模型，材料与接触需核实。试引不代表实际布线或 DRC。网格稳定不证明实板精度。</p>",
     ]
-    data = {"version": __version__, "session": s}
+    source_summary = s.get("source_summary")
+    if not source_summary:
+        for kind, folder in dirs.items():
+            result_file = Path(folder) / RESULT.get(kind, "")
+            if result_file.is_file():
+                source_summary = read(result_file).get("source_summary")
+                if source_summary:
+                    break
+    data = {
+        "version": __version__,
+        "session": s,
+        "source_summary": source_summary,
+    }
     with (target / "工况.csv").open("x", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(
@@ -709,7 +806,22 @@ def export(s, dirs, target, root):
                         )
     write(target / "analysis.json", data)
     page.append(
-        '<p><a href="analysis.json">完整分析数据</a>　<a href="工况.csv">工况与误差</a></p><img src="PCB.png">'
+        '<h2>关键参数来源</h2><div class="scroll"><table><tr><th>参数</th><th>数值</th><th>来源</th><th>依据</th></tr>'
+    )
+    for item in (source_summary or {}).get("parameters", []):
+        page.append(
+            "<tr><td>"
+            + esc(item.get("label"))
+            + "</td><td>"
+            + esc(format_source_item(item))
+            + "</td><td>"
+            + esc(SOURCE_LABELS.get(item.get("source"), item.get("source")))
+            + "</td><td>"
+            + esc(item.get("basis"))
+            + "</td></tr>"
+        )
+    page.append(
+        '</table></div><p><a href="analysis.json">完整分析数据</a>　<a href="工况.csv">工况与误差</a></p><img src="PCB.png">'
     )
     if (target / "compare.png").exists():
         page.append('<img src="compare.png">')

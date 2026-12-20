@@ -4,6 +4,7 @@ import time
 from collections import defaultdict
 
 from shapely import (
+    GEOSException,
     MultiPolygon,
     Polygon,
     STRtree,
@@ -696,6 +697,86 @@ def connect(board, *, on_phase=None):
         {"open_nets": open_nets},
     )
     return board
+
+
+def review_opens(board, candidates):
+    """只在独立内存副本重做 C1–C6。仅返回缺失缓存组对焊盘连通的影响。"""
+    if board["outline"] is None or any(
+        d["level"] == "error" and d["code"] not in {"OPEN", "BAD_POURED", "NO_POURED"}
+        for d in board["diagnostics"]
+    ):
+        return {}
+    rejected = {
+        (d["net"], d["layer"], d["parent"]): d["source"]
+        for d in board["diagnostics"]
+        if d["code"] == "BAD_POURED"
+    }
+    fills = {}
+    for c in board["pour_checks"]:
+        uid, net, layer = c["parent"], c["net"], c["layer"]
+        if (
+            uid in candidates
+            and not c["accepted"]
+            and c["cache"]
+            and rejected.get((net, layer, uid)) == c["cache"]
+        ):
+            fills[uid] = {
+                "id": c["cache"]["id"],
+                "type": "POURED",
+                "role": "copper",
+                "source": c["cache"],
+                "geometry": candidates[uid],
+                "net": net,
+                "layer": layer,
+            }
+    opens = [
+        d
+        for d in board["diagnostics"]
+        if d["code"] == "OPEN"
+        and d["missing_pours"]
+        and all(
+            uid in fills and fills[uid]["net"] == d["net"] for uid in d["missing_pours"]
+        )
+    ]
+    if not opens:
+        return {}
+    # C5 回填焊盘、过孔的岛与接触。隔离所有会写入的对象，原板不增加任何铜。
+    trial = dict(
+        board,
+        diagnostics=[],
+        pads=[p.copy() for p in board["pads"]],
+        vias=[v.copy() for v in board["vias"]],
+        primitives=list(board["primitives"]),
+    )
+    trial["primitives"].extend(fills[uid] for d in opens for uid in d["missing_pours"])
+    try:
+        connect(trial)
+    except (GEOSException, ValueError, ArithmeticError):
+        return {}
+    if any(d["level"] == "error" and d["code"] != "OPEN" for d in trial["diagnostics"]):
+        return {}
+
+    def regions(b, net):
+        return {
+            b["islands"][i]["region"]
+            for p in b["pads"]
+            if p["net"] == net
+            for i in p["islands"]
+        }
+
+    result = {}
+    for d in opens:
+        net = d["net"]
+        before = regions(board, net)
+        after = regions(trial, net)
+        if len(before) > 1 and len(after) == 1:
+            result[net] = {
+                "parents": d["missing_pours"],
+                "pads": d["pads"],
+                "regions": sorted(before),
+                "after": len(after),
+            }
+    return result
 
 
 def single_layer(board, net, layer, ports):

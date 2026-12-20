@@ -4,6 +4,7 @@ import numpy as np
 import shapely as sh
 from scipy.spatial import Delaunay, QhullError, cKDTree
 
+from .instrumentation import begin, end, to_list
 from .model import DCError
 
 MAX_NODES = 181_000
@@ -32,6 +33,7 @@ def geometry_matrix(xy, tri):
 
 
 def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
+    triangulation_started = begin("triangulation")
     """网格内部由规则采样填充。边界、接触区和取样焊盘边都必须出现在三角网中。"""
     # 转回双精度，避免 GEOS 的固定精度模型把细分点再次吸附到相邻线段。
     copper = sh.set_precision(copper, 0)
@@ -176,7 +178,7 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
         mid = xy[pair].mean(axis=1)
         if np.any(np.linalg.norm(xy[pair[:, 0]] - mid, axis=1) < 1e-10):
             raise DCError(
-                "MESH_CONSTRAINT", "无法恢复极小边界段", xy_mm=mid[0].tolist()
+                "MESH_CONSTRAINT", "无法恢复极小边界段", xy_mm=to_list(mid[0])
             )
         extra = np.arange(n, n + len(mid))
         segments = np.vstack(
@@ -213,4 +215,5 @@ def triangulate(copper, contacts, h, limit=MAX_NODES, rims=()):
         or len(np.unique(tri)) != n
     ):
         raise DCError("MESH_AREA", "网格面积或顶点覆盖与铜面不符")
+    end(triangulation_started)
     return xy, tri, area, grad

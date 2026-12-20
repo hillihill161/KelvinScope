@@ -8,6 +8,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import MatrixRankWarning, splu, spsolve
 
+from .instrumentation import begin, count, end, factorize, stage, to_list
 from .mesh import Grid, faces
 from .model import DCError, Domain
 
@@ -24,6 +25,7 @@ class Solution:
 
 def assemble(grid: Grid, domain: Domain, sheet_s: float, shunts, *, reuse=False):
     """每个 (铜入口节点, Ω) 新增一个独立正端。无分流器时直接激励节点 0。"""
+    assembly_started = begin("matrix_assembly")
     ex = faces(grid, domain, sheet_s, horizontal=True)
     ey = faces(grid, domain, sheet_s, horizontal=False)
     a, b, g = (
@@ -48,8 +50,11 @@ def assemble(grid: Grid, domain: Domain, sheet_s: float, shunts, *, reuse=False)
         raise DCError("MESH_OPEN", "离散网格存在断路或悬空节点")
     keep = np.arange(n) != 1
     reduced = matrix[keep][:, keep]
+    end(assembly_started)
+    count("matrix_rebuilds")
+    count("matrix_nonzeros_total", int(matrix.nnz))
     try:
-        factor = splu(reduced.tocsc()) if reuse else None
+        factor = factorize(splu, reduced.tocsc()) if reuse else None
     except RuntimeError as e:
         raise DCError("SINGULAR", "网格矩阵分解失败") from e
 
@@ -62,9 +67,13 @@ def assemble(grid: Grid, domain: Domain, sheet_s: float, shunts, *, reuse=False)
         with warnings.catch_warnings():
             warnings.simplefilter("error", MatrixRankWarning)
             try:
-                voltage[keep] = (
-                    factor.solve(rhs[keep]) if reuse else spsolve(reduced, rhs[keep])
-                )
+                if reuse:
+                    voltage[keep] = factor.solve(rhs[keep])
+                else:
+                    count("direct_factorization_calls")
+                    count("direct_solve_calls")
+                    with stage("linear_solve_combined"):
+                        voltage[keep] = spsolve(reduced, rhs[keep])
             except (MatrixRankWarning, RuntimeError) as e:
                 raise DCError(
                     "SINGULAR", "稀疏求解失败，请检查激励、连通性和网格"
@@ -105,7 +114,7 @@ def assemble(grid: Grid, domain: Domain, sheet_s: float, shunts, *, reuse=False)
                 "nodes": n,
                 "branches": len(g),
                 "matrix_nnz": int(matrix.nnz),
-                "source_a": outgoing[feeds].tolist(),
+                "source_a": to_list(outgoing[feeds]),
                 "sink_a": float(outgoing[1]),
                 "imbalance_per_a": float(metrics[0]),
                 "max_kcl_per_a": float(metrics[1]),
@@ -113,7 +122,7 @@ def assemble(grid: Grid, domain: Domain, sheet_s: float, shunts, *, reuse=False)
                 "input_power_w": power,
                 "network_power_w": loss,
                 "copper_power_w": float(losses[:copper_edges].sum()),
-                "shunt_power_w": losses[copper_edges:].tolist(),
+                "shunt_power_w": to_list(losses[copper_edges:]),
             },
         )
 

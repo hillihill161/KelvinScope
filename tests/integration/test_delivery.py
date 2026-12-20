@@ -84,6 +84,11 @@ def test_missing_public_board_is_failure(tmp_path):
 
 
 def test_private_suite_requires_explicit_data():
+    if not (ROOT / "tests/private").is_dir():
+        assert not any(
+            (ROOT / "tests").rglob("test_private_*.py")
+        )
+        return
     env = {k: v for k, v in os.environ.items() if k != "KELVINSCOPE_PRIVATE_DATA"}
     proc = subprocess.run(
         [

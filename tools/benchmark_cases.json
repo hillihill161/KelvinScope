@@ -1,0 +1,56 @@
+{
+  "schema": "kelvinscope.benchmark-cases.1",
+  "description": "公开性能与数值质量案例。私有工程不在此清单中。",
+  "cases": [
+    {
+      "id": "analytic-copper-bar",
+      "title": "矩形铜条解析基准",
+      "input": "examples/fem/K01-Bar",
+      "config": "examples/dc/bar.json",
+      "operation": "solve",
+      "tags": ["analytic", "single-layer"]
+    },
+    {
+      "id": "dual-channel-crosstalk",
+      "title": "双通道串扰公开 showcase",
+      "input": "examples/showcase/dual-shunt-crosstalk/before",
+      "config": "examples/showcase/dual-shunt-crosstalk/solve-config.json",
+      "operation": "solve",
+      "tags": ["dual-channel", "superposition", "showcase"]
+    },
+    {
+      "id": "multilayer-via-adaptive-b41",
+      "title": "B41 多层过孔与自适应加密 showcase",
+      "input": "examples/showcase/b41-ina219/project",
+      "config": "examples/showcase/b41-ina219/solve-config.json",
+      "pour_proof": "examples/showcase/b41-ina219/pour-proof.json",
+      "operation": "solve",
+      "tags": ["multilayer", "via", "adaptive-refinement", "showcase"]
+    },
+    {
+      "id": "kelvin-shunt-showcase-solve",
+      "title": "开尔文分流公开 showcase 求解",
+      "input": "examples/showcase/kelvin-shunt-demo/before",
+      "config": "examples/showcase/kelvin-shunt-demo/solve-config.json",
+      "operation": "solve",
+      "tags": ["sampling", "showcase"]
+    },
+    {
+      "id": "kelvin-shunt-showcase-optimization",
+      "title": "开尔文分流取样点优化 showcase",
+      "input": "examples/showcase/kelvin-shunt-demo/before",
+      "config": "examples/showcase/kelvin-shunt-demo/config.json",
+      "operation": "optimize",
+      "tags": ["sampling-optimization", "candidate-ranking", "showcase"]
+    },
+    {
+      "id": "b41-showcase-optimization",
+      "title": "B41 多层取样点优化 showcase",
+      "input": "examples/showcase/b41-ina219/project",
+      "config": "examples/showcase/b41-ina219/config.json",
+      "pour_proof": "examples/showcase/b41-ina219/pour-proof.json",
+      "operation": "optimize",
+      "tags": ["multilayer", "sampling-optimization", "candidate-ranking", "showcase"]
+    }
+  ]
+}
