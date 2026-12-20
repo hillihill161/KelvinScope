@@ -7,6 +7,7 @@ import numpy as np
 import shapely as sh
 
 from ..geometry import GRID
+from .instrumentation import to_list
 from .model import DCError, pad_contact, scalar
 from .sampling import keys
 from .sampling_view import trace
@@ -374,7 +375,7 @@ def edge_candidate(d, o, line, normal, tangent, xy):
     )
     if not d["routing"].covers(full) or not d["escape"].covers(test):
         return None
-    return np.array(offsets).tolist(), (xy + normal * reach).tolist()
+    return to_list(np.array(offsets)), to_list(xy + normal * reach)
 
 
 def validate_location(d, o, location):
@@ -386,7 +387,7 @@ def validate_location(d, o, location):
             return None
         delta = o["offset_mm"]
         coords = [xy, xy + [delta, 0], xy - [delta, 0], xy + [0, delta], xy - [0, delta]]
-        return np.asarray(coords).tolist(), None
+        return to_list(np.asarray(coords)), None
     if location.get("kind") == "焊盘外缘":
         for line, normal, tangent in d["edges"]:
             result = edge_candidate(d, o, line, normal, tangent, xy)

@@ -266,6 +266,7 @@ class Builder:
         self.legacy_pads = d.head.get("editVersion") == "3.2.91"
         self.legacy = d.editor is not None and self.legacy_pads
         self.verified_units = verified_units or {}
+        self.review_candidates = None
         self.docs = docs
         self.sch = schematics
         meta = d.one("META")
@@ -813,6 +814,7 @@ class Builder:
                     parent=uid,
                 )
                 return
+            candidates = None
             try:
                 unit = self.verified_units.get(uid)
                 if self.d.editor is not None and not (
@@ -833,12 +835,15 @@ class Builder:
                     cached.src["ticket"] < self.newest_layout or cached.rank < r.rank
                 )
                 audit.update(early=early, verified_unit=unit)
+                if self.review_candidates is not None and unit is None:
+                    candidates = []
                 g, check = pour(
                     d,
                     cached.data["pourFill"],
                     boundary,
                     verified_unit=unit,
                     checks=audit["candidates"],
+                    candidates=candidates,
                 )
                 if early and unit is None:
                     raise ValueError("缓存早于版图或父边界，需在副本重铺复验")
@@ -848,6 +853,12 @@ class Builder:
                 audit["accepted"] = True
             except ERRORS as exc:
                 audit["reason"] = str(exc)
+                if (
+                    candidates is not None
+                    and len(candidates) == 1
+                    and len(audit["candidates"]) == 2
+                ):
+                    self.review_candidates[uid] = candidates[0]
                 issue(
                     self.log,
                     "BAD_POURED",

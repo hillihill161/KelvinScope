@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from .instrumentation import to_list
 from .model import DCError
 from .network import TOL
 
@@ -66,7 +67,7 @@ def decompose(mat, solver, keep, labels, patches, walls, shunts, probes, channel
                 "center_mm": [float(x) + 0.5, float(y) + 0.5],
                 "bin_mm": [int(x), int(y), int(x) + 1, int(y) + 1],
                 "cells": int(chosen.sum()),
-                "matrix_ma_per_a": values[chosen].sum(axis=0).tolist(),
+                "matrix_ma_per_a": to_list(values[chosen].sum(axis=0)),
             })
     copper = sum((v.sum(axis=2) for v in grid), start=np.zeros((k, k)))
 
@@ -86,26 +87,26 @@ def decompose(mat, solver, keep, labels, patches, walls, shunts, probes, channel
     if not np.isfinite(total).all() or closure > TOL * max(1, float(abs(expected).max())):
         raise DCError("ATTRIBUTION", "局部误差贡献之和与直接读数不一致",
                       closure_ma_per_a=closure, limit_ma_per_a=TOL * max(1, float(abs(expected).max())),
-                      expected_ma_per_a=expected.tolist(), observed_ma_per_a=observed.tolist(),
-                      decomposed_ma_per_a=total.tolist(), end_to_end_closure_ma_per_a=end_to_end_closure)
+                      expected_ma_per_a=to_list(expected), observed_ma_per_a=to_list(observed),
+                      decomposed_ma_per_a=to_list(total), end_to_end_closure_ma_per_a=end_to_end_closure)
     return {
         "method": "adjoint bilinear element decomposition",
         "bin_size_mm": 1,
-        "expected_ma_per_a": expected.tolist(),
+        "expected_ma_per_a": to_list(expected),
         "reading_closure_ma_per_a": reading_closure,
         "decomposition_closure_ma_per_a": decomposition_closure,
         "end_to_end_closure_ma_per_a": end_to_end_closure,
-        "copper_ma_per_a": copper.tolist(),
-        "barrel_ma_per_a": via.sum(axis=0).tolist(),
-        "shunt_ma_per_a": shunt.sum(axis=0).tolist(),
-        "total_ma_per_a": total.tolist(),
+        "copper_ma_per_a": to_list(copper),
+        "barrel_ma_per_a": to_list(via.sum(axis=0)),
+        "shunt_ma_per_a": to_list(shunt.sum(axis=0)),
+        "total_ma_per_a": to_list(total),
         "closure_ma_per_a": closure,
         "limit_ma_per_a": TOL * max(1, float(abs(expected).max())),
         "adjoint_residual": residual,
         "regions": regions,
-        "via_ma_per_a": via.tolist(),
-        "shunts_ma_per_a": shunt.tolist(),
+        "via_ma_per_a": to_list(via),
+        "shunts_ma_per_a": to_list(shunt),
     }, [
-        [[v.tolist() if np.any(v) else None for v in row] for row in patch]
+        [[to_list(v) if np.any(v) else None for v in row] for row in patch]
         for patch in grid
     ]

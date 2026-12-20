@@ -46,7 +46,7 @@ from .. import __version__
 from .canvas import AQUA, BLUE, GOLD, GREEN, MODES, RED, Canvas
 from .editor import Editor, add, bar, button, table, template, validate
 from .results import Results, fill, num
-from .service import NAMES, read, remove_save_temp, write
+from .service import NAMES, port_review, read, remove_save_temp, write
 from .style import app_icon, icon
 
 TITLE = "KelvinScope   " + __version__
@@ -472,6 +472,9 @@ class Window(QMainWindow, Results):
         ):
             self.bottom.addTab(w, k)
         fill(self.tasks, ["任务", "状态", "耗时 s", "执行详情"], [])
+        self.preparation = table([])
+        self.preparation.cellClicked.connect(self.locate_preparation)
+        self.preparation_tab = self.bottom.addTab(self.preparation, "分析准备")
         for w in (self.split, self.vert):
             w.setHandleWidth(4)
             w.setChildrenCollapsible(False)
@@ -1057,10 +1060,11 @@ class Window(QMainWindow, Results):
                     self.restore_results(result["dirs"])
                 if kind == "restore" and not result["dirs"] and not s.get("stale"):
                     self.restore_results({})
-                if kind == "open" and "demo" in s:
+                if kind == "open" and "demo" in s and self.readiness["status"] == "可继续计算":
                     self.calculate("solve")
             elif kind in NAMES:
                 self.state = s
+                self.calculation_failure = ""
                 if kind == "compare" and s.get("recommendation"):
                     self.canvas.ch = self.canvas.excite = self.canvas.case = (
                         self.canvas.rank
@@ -1106,6 +1110,9 @@ class Window(QMainWindow, Results):
             if kind == "save":
                 self.pending_action = None
                 self.mark_dirty()
+            if self.board and kind in NAMES:
+                self.calculation_failure = str(e)
+                self.refresh_preparation()
             self.fail(str(e))
             if kind not in ("open", "restore"):
                 self.remove_owned_root(root)
@@ -1177,8 +1184,8 @@ class Window(QMainWindow, Results):
         if self.state.get("changed"):
             return
         self.cancel()
-        self.discard()
         self.state["changed"] = True
+        self.discard()
         self.mark_dirty()
         self.note("结果已失效 · 输入发生变化，请重新打开工程", RED)
 
@@ -1196,6 +1203,7 @@ class Window(QMainWindow, Results):
         s["diagnostics"] = b["diagnostics"] + [
             d for d in self.catalog["projectDiagnostics"] if d not in b["diagnostics"]
         ]
+        self.calculation_failure = ""
         counts = b["counts"]
         size = b.get("size_mm") or []
         m = sum(bool(a["accepted"]) for a in b["pour_checks"])
@@ -1249,7 +1257,8 @@ class Window(QMainWindow, Results):
         )
         self.right.setCurrentIndex(0)
         self.left.setCurrentIndex(0)
-        self.bottom.setCurrentIndex(0 if b["blocked"] else 1)
+        self.bottom.show()
+        self.bottom.setCurrentWidget(self.preparation)
         self.mode.blockSignals(True)
         self.mode.setCurrentIndex(0)
         self.mode.blockSignals(False)
@@ -1257,16 +1266,7 @@ class Window(QMainWindow, Results):
         self.diags()
         self.refresh()
         self.watch_inputs()
-        self.note(
-            "计算阻断 · 见诊断" if b["blocked"] else "已解析  /  未计算",
-            RED if b["blocked"] else GREEN,
-        )
-        if (
-            not b["blocked"]
-            and "demo" not in s
-            and not s.get("config", {}).get("channels")
-        ):
-            self.note("未计算 · 点击配置，确认端口与材料", GOLD)
+        self.note("分析准备 · " + self.readiness["status"], self.readiness_color)
         self.log.appendPlainText(
             f"主线程数据回填完成 · {time.perf_counter() - backfill_started:.3f} s"
         )
@@ -1335,20 +1335,13 @@ class Window(QMainWindow, Results):
         self.show_values()
         if not values:
             return
+        if self.readiness["status"] != "可继续计算":
+            self.note("分析准备 · " + self.readiness["status"], self.readiness_color)
+            return
         status = values.get("solve", {}).get("status")
-        review = status == "review" or (
-            "compare" in values
-            and (not values["compare"]["stable"] or values["compare"]["review"])
-        )
         self.note(
-            "需要复核 · 见网格与对比"
-            if review
-            else (
-                "已通过验证 · 解析参考"
-                if status == "verified"
-                else "计算完成 · 有条件通过"
-            ),
-            GOLD if review else GREEN,
+            "已通过验证 · 解析参考" if status == "verified" else "计算完成 · 有条件通过",
+            GREEN,
         )
 
     def refresh(self):
@@ -1376,7 +1369,83 @@ class Window(QMainWindow, Results):
         self.canvas.case = self.case.currentIndex()
         self.canvas.rank = 0
         self.update_tree()
+        self.refresh_preparation()
         self.show_values()
+
+    def refresh_preparation(self):
+        from .preparation import LABELS, summarize
+
+        b, s = self.board, self.state
+        ports = None
+        if (
+            not b["blocked"]
+            and b.get("size_mm")
+            and not s.get("changed")
+            and not s.get("stale")
+            and s.get("confirmed", "demo" in s)
+        ):
+            ports = port_review(
+                b, self.data_root / "ports.bin", s["config"], s.get("contact", "主接触")
+            )
+        other = {p["uuid"] for p in self.catalog["boards"] if p is not b}
+        project = [
+            d
+            for d in self.catalog["projectDiagnostics"]
+            if d["source"].get("doc") not in other
+        ]
+        self.readiness = summarize(
+            b,
+            project,
+            state=s,
+            ports=ports,
+            results=self.results,
+            failure=self.calculation_failure,
+        )
+        # 来源摘要属于运行时状态。保存 session.1 时由 service.save 剔除。
+        s["source_summary"] = self.readiness["source_summary"]
+        overall = self.readiness["status"]
+        self.readiness_color = {"已阻断": RED, "需确认": GOLD, "可继续计算": GREEN}[
+            overall
+        ]
+        self.bottom.setTabText(self.preparation_tab, "分析准备 · " + overall)
+        self.bottom.tabBar().setTabTextColor(
+            self.preparation_tab, QColor(self.readiness_color)
+        )
+        rows = self.readiness["items"]
+        fill(
+            self.preparation,
+            ["状态", "对象 / 范围", "依据", "定位", "建议动作"],
+            [
+                [
+                    LABELS[r["status"]],
+                    r["subject"],
+                    r["evidence"],
+                    r["location"],
+                    r["action"],
+                ]
+                for r in rows
+            ],
+        )
+        for i, row in enumerate(rows):
+            color = {"BLOCKED": RED, "NEEDS_REVIEW": GOLD, "PASS": GREEN}[row["status"]]
+            self.preparation.item(i, 0).setForeground(QColor(color))
+        for i, width in enumerate((90, 195, 350, 300)):
+            self.preparation.setColumnWidth(i, width)
+        self.preparation.resizeRowsToContents()
+        self.preparation.scrollToTop()
+
+    def locate_preparation(self, i, _column):
+        row = self.readiness["items"][i]
+        if row["diagnostic"]:
+            self.locate_diagnostic(row["diagnostic"])
+        else:
+            self.report(
+                row["subject"],
+                [("状态", self.preparation.item(i, 0).text())],
+                "\n".join(row[k] for k in ("evidence", "location", "action")),
+                0,
+            )
+            self.right.setCurrentIndex(0)
 
     def update_tree(self):
         self.tree.clear()
@@ -1446,6 +1515,7 @@ class Window(QMainWindow, Results):
         contact = self.contact.currentText()
         if contact != self.state.get("contact", "主接触"):
             self.state["contact"] = contact
+            self.calculation_failure = ""
             self.mark_dirty()
         if self.canvas.selected and not self.pick:
             tab = self.right.currentIndex()
@@ -1463,6 +1533,8 @@ class Window(QMainWindow, Results):
             self.dirs.pop("solve")
             self.update_tree()
             self.note("接触假设已切换 · 请重算场量", GOLD)
+        if self.sender() is self.contact:
+            self.refresh_preparation()
         self.show_values()
         if cv.mode == 3:
             self.highlight()
@@ -1638,7 +1710,14 @@ class Window(QMainWindow, Results):
             )
 
     def locate_error(self, i, j):
-        v = self.filtered[i]
+        self.locate_diagnostic(self.filtered[i])
+
+    def locate_diagnostic(self, v):
+        if v.get("code") == "OPEN" and v.get("xy_mm"):
+            self.mode.setCurrentIndex(0)
+            self.canvas.nets = {v["net"]}
+            self.canvas.focus(v["xy_mm"], 6)
+            return
         src = v.get("source", {})
         key = src.get("id")
         if key:
@@ -1681,6 +1760,7 @@ class Window(QMainWindow, Results):
             self.coords.setText(message)
 
     def discard(self):
+        self.calculation_failure = ""
         self.results, self.dirs = {}, {}
         self.state["times"] = {}
         for k in ("solved_contact", "recommendation", "ui"):
@@ -1708,10 +1788,12 @@ class Window(QMainWindow, Results):
         self.discard()
         self.mark_dirty()
         self.right.setCurrentIndex(1)
-        if confirmed and not had_results:
+        if self.readiness["status"] != "可继续计算":
+            self.note("分析准备 · " + self.readiness["status"], self.readiness_color)
+            self.bottom.show()
+            self.bottom.setCurrentWidget(self.preparation)
+        elif confirmed and not had_results:
             self.note("参数已确认 · 未计算", AQUA)
-        if not confirmed:
-            self.note("工程候选 · 请核对方向、入口及参数", GOLD)
 
     def edit(self):
         if self.editor:
@@ -1768,7 +1850,7 @@ class Window(QMainWindow, Results):
             return
         if self.board["blocked"]:
             self.bottom.show()
-            self.bottom.setCurrentIndex(0)
+            self.bottom.setCurrentWidget(self.preparation)
             self.note("计算阻断 · 先处理几何或连通诊断", RED)
             return
         c = self.state["config"]

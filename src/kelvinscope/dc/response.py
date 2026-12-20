@@ -8,6 +8,7 @@ import numpy as np
 import scipy
 
 from .. import __version__
+from .instrumentation import begin, end, stage, to_list
 from .mesh import discretize
 from .model import DCError, Domain, check_layer, contact, options, pad_contact, scalar
 from .network import TOL, assemble
@@ -166,10 +167,11 @@ def sample(sol, channels, grid, current):
 
 
 def field_values(sol, grid, cfg, first_free):
+    field_started = begin("field_serialization")
     jx, jy = density(grid, sol, cfg["thickness_um"])
     inside = grid.nodes >= 0
     nodes = grid.nodes[inside]
-    return [
+    values = [
         [
             float(v),
             float(x) if n >= first_free else None,
@@ -177,6 +179,8 @@ def field_values(sol, grid, cfg, first_free):
         ]
         for n, v, x, y in zip(nodes, sol.voltage[nodes], jx[inside], jy[inside])
     ]
+    end(field_started)
+    return values
 
 
 def change(previous, matrix, impedances):
@@ -201,18 +205,20 @@ def change(previous, matrix, impedances):
 
 
 def compute_response(model, channels, cfg, step, sheet_s, previous, save_field):
-    grid = discretize(model, step)
+    with stage("grid_construction"):
+        grid = discretize(model, step)
     shunts = [(ch.node, ch.ohm) for ch in channels]
     solve = assemble(grid, model, sheet_s, shunts, reuse=True)
     directions = np.array([ch.direction for ch in channels])
     count = len(channels)
     first_free = len(model.terminals)
     rows, cols = np.nonzero(grid.nodes >= 0)
+    field_started = begin("field_serialization")
     field = {
         "step_mm": step,
-        "x_edges_mm": grid.x.tolist(),
-        "y_edges_mm": grid.y.tolist(),
-        "cells": np.column_stack([cols, rows, grid.nodes[rows, cols]]).tolist()
+        "x_edges_mm": to_list(grid.x),
+        "y_edges_mm": to_list(grid.y),
+        "cells": to_list(np.column_stack([cols, rows, grid.nodes[rows, cols]]))
         if save_field
         else [],
         "cell_columns": ["ix", "iy", "node"],
@@ -220,6 +226,7 @@ def compute_response(model, channels, cfg, step, sheet_s, previous, save_field):
         "units": [],
         "cases": [],
     }
+    end(field_started)
 
     def run(current, group):
         sol = solve(current * directions)
@@ -227,7 +234,7 @@ def compute_response(model, channels, cfg, step, sheet_s, previous, save_field):
         if save_field:
             field[group].append(field_values(sol, grid, cfg, first_free))
         return {
-            "actual_a": current.tolist(),
+            "actual_a": to_list(current),
             "indicated_a": [r["indicated_a"] for r in readings],
             "readings": readings,
             "entry_v": [float(sol.voltage[ch.node]) for ch in channels],
@@ -247,20 +254,20 @@ def compute_response(model, channels, cfg, step, sheet_s, previous, save_field):
         delta = float(np.max(abs(predicted - result["indicated_a"])))
         if not np.isfinite(delta) or delta > TOL * np.max(abs(current)):
             raise DCError("SUPERPOSITION", "直接求解与矩阵预测不一致", case_index=i)
-        result.update(predicted_a=predicted.tolist(), max_difference_a=delta)
+        result.update(predicted_a=to_list(predicted), max_difference_a=delta)
         cases.append(result)
     checks = [r["checks"] for r in units + cases]
     level = {
         "step_mm": step,
         "cells": int((grid.nodes >= first_free).sum()),
         "nodes": checks[0]["nodes"],
-        "matrix": matrix.tolist(),
-        "gain_error": (matrix.diagonal() - 1).tolist(),
+        "matrix": to_list(matrix),
+        "gain_error": to_list(matrix.diagonal() - 1),
         "coupling_ma_per_a": [
             [None if i == j else float(1000 * v) for j, v in enumerate(row)]
             for i, row in enumerate(matrix)
         ],
-        "transfer_ohm": impedances.tolist(),
+        "transfer_ohm": to_list(impedances),
         "units": units,
         "cases": cases,
         "relative_change": change(previous, matrix, impedances),

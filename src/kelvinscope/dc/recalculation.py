@@ -9,6 +9,7 @@ import numpy as np
 from ..api import serialize
 from ..proof import digest
 from .differential import solve_differential
+from .instrumentation import to_list
 from .optimization import variants
 from .sampling import settings
 
@@ -39,7 +40,7 @@ def field_grid(field, folder, number, pitch=0.2):
         for row in p["error_ma_per_a"]:
             for x in row:
                 cols.append(np.bincount(idx,x) if x is not None else np.zeros(len(bins)))
-        layers.setdefault(p["layer"],[]).extend(np.stack(cols,axis=1).round(13).tolist())
+        layers.setdefault(p["layer"],[]).extend(to_list(np.stack(cols, axis=1).round(13)))
     save_mesh(field,folder/f"mesh-{number}.npz")
     (folder/f"field-{number}.js").write_text("window.showField("+serialize({"pitch": pitch,"layers": layers})+")","utf8")
 

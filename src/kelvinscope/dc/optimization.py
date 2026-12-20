@@ -12,6 +12,7 @@ from .. import __version__
 from ..api import analyze
 from ..proof import digest
 from .differential import solve_differential
+from .instrumentation import begin, end, to_list
 from .model import DCError
 from .network import TOL
 from .pickup import Field, domains, generate, identify, options
@@ -189,10 +190,10 @@ class Side:
                     "name": name,
                     "xy_mm": xy,
                     "available": True,
-                    "unit_v": v.tolist(),
-                    "max_point_vs_area_ma": (abs(delta * factor) * 1000)
-                    .max(axis=1)
-                    .tolist(),
+                    "unit_v": to_list(v),
+                    "max_point_vs_area_ma": to_list(
+                        (abs(delta * factor) * 1000).max(axis=1)
+                    ),
                 }
             )
         return {
@@ -262,7 +263,7 @@ def evaluate(c, row, currents, p, n, ends):
     if peak["worst_ma"] <= TOL * abs(currents).max() * 1000:
         peak.update(raw_worst_ma=peak["worst_ma"], worst_ma=0.0)
     return dict(
-        response=matrix.tolist(),
+        response=to_list(matrix),
         gain_error_pct=float(100 * (matrix[row] - 1)),
         coupling_ma_per_a=[
             None if j == row else float(v * 1000) for j, v in enumerate(matrix)
@@ -462,7 +463,7 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
     }
     for s in sides:
         for i, point in enumerate(s.points):
-            point["unit_v"] = s.voltages[i][:, -1, 0].tolist()
+            point["unit_v"] = to_list(s.voltages[i][:, -1, 0])
             point["best_pair_ma"] = None
     if not search or not len(search["ids"]):
         return result
@@ -470,8 +471,10 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
     stats = search["stats"]
     reliable = ids[stats["margin"][ids] > 0]
     result["reliable_pairs"] = len(reliable)
-    result["pair_order"] = ids.tolist()
-    result["pair_scores_ma"] = stats["robust"][ids].tolist()
+    candidate_started = begin("candidate_serialization")
+    result["pair_order"] = to_list(ids)
+    result["pair_scores_ma"] = to_list(stats["robust"][ids])
+    end(candidate_started)
     for j, s in enumerate(sides):
         score = stats["robust"].reshape(len(p.points), -1).min(axis=1 - j)
         for point, q in zip(s.points, score):
@@ -687,5 +690,11 @@ def optimize_project(path, config, *, pour_proof=None):
     except DCError as e:
         e.detail["input"] = provenance
         raise
-    result.update(input=provenance, seconds=perf_counter() - start)
+    from ..provenance import build_source_summary
+
+    result.update(
+        input=provenance,
+        seconds=perf_counter() - start,
+        source_summary=build_source_summary(board, config, result=result),
+    )
     return result

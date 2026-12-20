@@ -14,7 +14,7 @@ from tools.build_source import FILES, ROOT, build, collect
 def test_source_package_manifest_and_exclusions(tmp_path):
     files = collect()
     assert set(FILES) <= files.keys()
-    assert "tests/private/test_private_projects.py" in files
+    assert not any(name.startswith("tests/private/") for name in files)
     assert "tests/conftest.py" in files
     assert "tools/public_demo.py" in files
     assert "tools/dc_overview.html" in files
@@ -67,6 +67,7 @@ def test_source_package_manifest_and_exclusions(tmp_path):
     forbidden_parts = {".venv", ".work", "outputs", "__pycache__", "runs", "samples"}
     forbidden_suffixes = {".kscope", ".zip", ".png", ".jpg", ".jpeg", ".pdf", ".7z"}
     assert all(not (forbidden_parts & set(name.split("/"))) for name in files)
+    assert all(not name.startswith("tests/private/") for name in files)
     assert all(
         not any(name.lower().endswith(ext) for ext in forbidden_suffixes)
         for name in files

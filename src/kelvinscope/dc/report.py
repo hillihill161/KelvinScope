@@ -11,6 +11,7 @@ from shapely import GEOSException
 from .. import __version__
 from ..api import _write, serialize
 from ..parser import check_output, loads, project_entry
+from ..provenance import build_source_summary, source_html
 from .model import DCError
 from .solve import solve_project
 
@@ -140,9 +141,11 @@ def export_dc(result: dict, folder: str | Path):
         _write(file, detail.getvalue())
     _write(folder / "dc.json", data)
     _write(folder / "convergence.csv", table.getvalue())
-    _write(
-        folder / "dc.html", template.replace("DC_DATA", data.replace("<", "\\u003c"))
-    )
+    page = template.replace("DC_DATA", data.replace("<", "\\u003c"))
+    source_block = source_html(result.get("source_summary"))
+    page = page.replace("</body>", source_block + "</body>")
+    page = page.replace("</html>", source_block + "</html>") if "</body>" not in page else page
+    _write(folder / "dc.html", page)
 
 
 def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
@@ -187,6 +190,10 @@ def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
             result["schema"] = "kelvinscope.differential.1"
         print(str(exc), file=sys.stderr)
     result["config_sha256"] = digest
+    if "source_summary" not in result:
+        result["source_summary"] = build_source_summary(
+            config=settings or {}, result=result
+        )
     export_dc(result, output)
     if "order" in result:
         if settings.get("engine") == "differential":

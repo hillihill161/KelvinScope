@@ -5,6 +5,7 @@ from math import dist
 
 import shapely as sh
 
+from .instrumentation import to_list
 from .model import DCError
 from .pickup import identify
 from .sampling import build
@@ -47,7 +48,7 @@ def _first(path, shape):
     pts=sh.get_coordinates(path.intersection(shape))
     if not len(pts):
         return None
-    return min(pts.tolist(),key=lambda p:path.project(sh.Point(p)))
+    return min(to_list(pts), key=lambda p: path.project(sh.Point(p)))
 
 
 def landing(board,model,row,sign,target=None):

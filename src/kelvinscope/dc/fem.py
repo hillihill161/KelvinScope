@@ -13,6 +13,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import MatrixRankWarning, spsolve
 
 from .. import __version__
+from .instrumentation import begin, count, end, stage, to_list
 from .model import DCError
 from .network import TOL
 from .solve import CHANGE_LIMIT
@@ -44,6 +45,7 @@ def select(xy, shape):
 
 
 def mesh_contacts(m, cfg, h, electrodes, *, refined=None):
+    mesh_started = begin("mesh_construction")
     patches = []
     ties = []
     n = 0
@@ -131,6 +133,7 @@ def mesh_contacts(m, cfg, h, electrodes, *, refined=None):
                     "b": int(mapping[rims[obj["id"], b]]),
                 }
             )
+    end(mesh_started)
     return patches, barrels, weights, list(map(int, terminals)), int(size)
 
 
@@ -140,6 +143,7 @@ def mesh_model(m, cfg, h):
 
 
 def conductance(patches, resistors, n):
+    assembly_started = begin("matrix_assembly")
     ii = []
     jj = []
     vv = []
@@ -168,6 +172,9 @@ def conductance(patches, resistors, n):
         (np.r_[g, g, -g, -g], (np.r_[i, j, i, j], np.r_[i, j, j, i])), shape=(n, n)
     ).tocsr()
     mat.eliminate_zeros()
+    end(assembly_started)
+    count("matrix_rebuilds")
+    count("matrix_nonzeros_total", int(mat.nnz))
     return mat, i, j, g
 
 
@@ -190,7 +197,10 @@ def solve_level(m, cfg, h):
     with warnings.catch_warnings():
         warnings.simplefilter("error", MatrixRankWarning)
         try:
-            v[keep] = spsolve(mat[keep][:, keep], rhs[keep])
+            count("direct_factorization_calls")
+            count("direct_solve_calls")
+            with stage("linear_solve_combined"):
+                v[keep] = spsolve(mat[keep][:, keep], rhs[keep])
         except (MatrixRankWarning, RuntimeError) as e:
             raise DCError("SINGULAR", "多层方程奇异，检查接触定义和连通性") from e
     if not np.isfinite(v).all() or v[source] <= 0:
@@ -234,17 +244,19 @@ def solve_level(m, cfg, h):
         summary["max_j_a_mm2"] = max(summary["max_j_a_mm2"], mx)
         node_count += len(p.xy)
         cells += len(p.tri)
+        field_started = begin("field_serialization")
         fields.append(
             {
                 "island": p.island["id"],
                 "layer": k,
-                "xy_mm": p.xy.tolist(),
-                "triangles": p.tri.tolist(),
-                "v": (values * amp).tolist(),
-                "j_a_mm2": current_density.tolist(),
-                "ideal_triangles": np.flatnonzero(p.ideal).tolist(),
+                "xy_mm": to_list(p.xy),
+                "triangles": to_list(p.tri),
+                "v": to_list(values * amp),
+                "j_a_mm2": to_list(current_density),
+                "ideal_triangles": to_list(np.flatnonzero(p.ideal)),
             }
         )
+        end(field_started)
     for s in barrels:
         drop = float(v[s["a"]] - v[s["b"]])
         flow = drop / s["r_ohm"]

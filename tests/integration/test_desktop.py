@@ -217,11 +217,114 @@ def test_multi_board_blocked(window):
     w.open_path(DUAL, pcb="K03-open")
     done(w)
     assert w.board["blocked"] and w.pcb.count() > 1
+    assert w.bottom.currentWidget() is w.preparation
+    assert w.readiness["status"] == "已阻断"
+    assert "真实物理断路" in w.preparation.item(0, 2).text()
+    assert w.readiness["items"][0]["diagnostic"] in w.board["diagnostics"]
+    w.preparation.cellClicked.emit(0, 0)
+    assert w.canvas.nets == {w.readiness["items"][0]["diagnostic"]["net"]}
     w.calculate("solve")
     assert not w.process and "阻断" in w.status.text()
     w.severity.setCurrentIndex(1)
     assert w.filtered and all(d["level"] == "error" for d in w.filtered)
     w.locate_error(0, 0)
+    w.open_path(DUAL, pcb="K03-unfilled")
+    done(w)
+    assert w.readiness["status"] == "已阻断"
+    assert any("缺失铜面" in r["subject"] for r in w.readiness["items"])
+    assert any("证据不足" in r["evidence"] for r in w.readiness["items"])
+
+
+def test_preparation_updates_before_solve(window):
+    w = window
+    w.open_path(BAR)
+    done(w)
+    assert w.readiness["status"] == "需确认"
+    cfg = read(ROOT / "examples/dc/bar.json")
+    w.configure(cfg, "用户确认")
+    assert w.readiness["status"] == "可继续计算"
+    assert not w.process and not w.results
+    assert "readiness" not in w.state
+    w.board["stages"] = {"D": "NEEDS_REVIEW"}
+    w.refresh_preparation()
+    assert "需确认" in w.bottom.tabText(w.preparation_tab)
+    w.board["stages"]["B"] = "BLOCKED"
+    w.refresh_preparation()
+    assert "已阻断" in w.bottom.tabText(w.preparation_tab)
+    del w.board["stages"]
+    w.configure(dict(cfg, sink=cfg["source"]), "重合端口")
+    assert w.readiness["status"] == "已阻断"
+    assert any("SHORT" in r["evidence"] for r in w.readiness["items"])
+    assert not w.results
+
+
+def test_preparation_unknown_version_never_auto_starts(window, tmp_path):
+    folder = shutil.copytree(BAR, tmp_path / "uncalibrated")
+    pcb = next((folder / "pcb").glob("*.epcb2"))
+    pcb.write_bytes(pcb.read_bytes().replace(b"4.1.126", b"4.1.128"))
+    w = window
+    w.open_path(folder, config=read(ROOT / "examples/dc/bar.json"), demo="bar")
+    done(w)
+    assert any(d["code"] == "OTHER_VERSION" for d in w.board["diagnostics"])
+    assert w.readiness["status"] == "已阻断" and not w.results
+    assert "4.1.128" in w.preparation.item(0, 2).text()
+
+
+def test_preparation_open_from_unverified_cache(window, factory, tmp_path, monkeypatch):
+    from conftest import head, pad, record
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated"))
+    rect = [["R", 0, 100, 100, 100, 0, 0]]
+    entry = factory(
+        [
+            head(),
+            record("BOARD", "board", {"path": rect}),
+            pad("a", 20, 50),
+            pad("b", 80, 50),
+            record(
+                "POUR",
+                "plane",
+                {
+                    "layerId": 1,
+                    "netName": "N",
+                    "path": rect,
+                    "pourType": {"pourType": "SOLID", "fineness": 4},
+                },
+                10,
+            ),
+            record(
+                "POURED",
+                ["POURED", "plane"],
+                {
+                    "pourFill": [
+                        {
+                            "fill": True,
+                            "strokeWidth": 0,
+                            "path": [[2, 2, "L", 98, 2, 98, 98, 2, 98, 2, 2]],
+                        }
+                    ]
+                },
+                5,
+            ),
+        ]
+    )
+
+    def snapshot():
+        return {p: sha(p) for p in entry.parent.rglob("*") if p.is_file()}
+
+    original = snapshot()
+    w = window
+    w.open_path(entry)
+    done(w)
+    assert w.board["blocked"] and w.readiness["status"] == "已阻断"
+    i = next(
+        i for i, r in enumerate(w.readiness["items"]) if r["subject"] == "OPEN · N"
+    )
+    assert w.preparation.item(i, 0).text() == "需复核"
+    assert "衍生 OPEN" in w.preparation.item(i, 2).text()
+    assert "plane" in w.preparation.item(i, 2).text()
+    w.calculate("solve")
+    assert not w.process and snapshot() == original
 
 
 def test_save_reopen_history_and_input_change(window, tmp_path):
@@ -248,10 +351,12 @@ def test_save_reopen_history_and_input_change(window, tmp_path):
     entry.write_bytes(entry.read_bytes() + b"\n")
     wait_for(lambda: w.state.get("changed"), 10)
     assert not w.results
+    assert w.readiness["status"] == "已阻断"
     w.ask_unsaved = lambda operation: "discard"
     w.open_path(archive)
     done(w)
     assert not w.results and "结果待复核" in w.status.text()
+    assert w.readiness["status"] == "需确认"
     assert sha(archive) == digest
 
 
@@ -786,6 +891,8 @@ def test_showcase_b41_ina219_demo_with_pour_proof(window, tmp_path):
     wait_for(lambda: not w.canvas.loading and w.canvas.image is not None)
 
     assert w.state["demo"] == "b41_ina219"
+    assert w.readiness["status"] == "可继续计算"
+    assert "同版覆铜已复验" in w.preparation.item(0, 2).text()
     assert Path(w.state["proof"]).resolve() == (B41 / "pour-proof.json").resolve()
     assert w.board["blocked"] is False
     assert any(d.get("code") == "VERIFIED_POURS" for d in w.board["diagnostics"])

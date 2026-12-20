@@ -11,6 +11,7 @@ import shapely as sh
 
 from .. import __version__
 from ..api import analyze
+from .instrumentation import begin, end, stage, to_list
 from .mesh import discretize
 from .model import DCError, domain, options
 from .network import TOL, solve_network
@@ -82,7 +83,8 @@ def density(grid, sol, thickness_um, current=1.0):
 
 
 def compute_level(model, cfg, step, sheet_s, reference, previous):
-    grid = discretize(model, step)
+    with stage("grid_construction"):
+        grid = discretize(model, step)
     sol = solve_network(grid, model, sheet_s)
     r = float(sol.voltage[0])
     current = cfg["current_a"]
@@ -116,12 +118,13 @@ def compute_level(model, cfg, step, sheet_s, reference, previous):
         stats["sampling"] = series_metrics(sol, model.series, probes, current)
     # 有效格按从下至上、行内从左到右排列。电极的 J 未定义，不显示为零。
     rows, cols = np.nonzero(nodes >= 0)
+    field_started = begin("field_serialization")
     field = {
-        "flux_x_a": (sol.flux_x * current).tolist(),
-        "flux_y_a": (sol.flux_y * current).tolist(),
+        "flux_x_a": to_list(sol.flux_x * current),
+        "flux_y_a": to_list(sol.flux_y * current),
         "step_mm": step,
-        "x_edges_mm": grid.x.tolist(),
-        "y_edges_mm": grid.y.tolist(),
+        "x_edges_mm": to_list(grid.x),
+        "y_edges_mm": to_list(grid.y),
         "cells": [
             [
                 int(i),
@@ -134,6 +137,7 @@ def compute_level(model, cfg, step, sheet_s, reference, previous):
             for j, i in zip(rows, cols)
         ],
     }
+    end(field_started)
     return stats, field
 
 
@@ -303,4 +307,9 @@ def solve_project(path: str | Path, settings: dict, *, pour_proof=None) -> dict:
         e.detail["input"] = provenance
         raise
     result["input"] = provenance
+    from ..provenance import build_source_summary
+
+    result["source_summary"] = build_source_summary(
+        data["pcbs"][0], settings, result=result
+    )
     return result

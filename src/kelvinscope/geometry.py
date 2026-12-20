@@ -307,7 +307,7 @@ def parity_body(shapes):
     return body
 
 
-def pour(parent, cache, boundary, *, verified_unit=None, checks=None):
+def pour(parent, cache, boundary, *, verified_unit=None, checks=None, candidates=None):
     """边界约束单位。内缩只允许使用外部复验过的单位，越界始终拒绝。"""
     if verified_unit is not None and verified_unit not in (1, 10):
         raise ValueError("未标定的覆铜单位")
@@ -345,6 +345,9 @@ def pour(parent, cache, boundary, *, verified_unit=None, checks=None):
             metal = union_all([body, *lines, *traces])
             mismatch = max(abs(a - b) for a, b in zip(metal.bounds, boundary.bounds))
             inside = boundary.buffer(0.001).covers(metal)
+            # 仅供 OPEN 归因。保留所有未越界的倍率，不能据此采信缓存。
+            if inside and candidates is not None:
+                candidates.append(metal)
             if checks is not None:
                 checks.append(
                     {
