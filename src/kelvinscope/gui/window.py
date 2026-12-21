@@ -46,7 +46,14 @@ from .. import __version__
 from .canvas import AQUA, BLUE, GOLD, GREEN, MODES, RED, Canvas
 from .editor import Editor, add, bar, button, table, template, validate
 from .results import Results, fill, num
-from .service import NAMES, copy_required, port_review, read, remove_save_temp, write
+from .service import (
+    NAMES,
+    copy_required,
+    port_review,
+    read,
+    remove_save_temp,
+    write,
+)
 from .style import app_icon, icon
 
 TITLE = "KelvinScope   " + __version__
@@ -122,6 +129,8 @@ TASK = {
     "save": "保存项目",
     "export": "导出报告",
     **NAMES,
+    "probe": "检测本机 EDA",
+    "revalidate": "隔离副本重铺复验",
 }
 HELP = """1　打开 .eprj3 或拖入工程目录，在左侧选择 PCB。整板有阻断时先查看诊断。必要时在工程菜单选择同版覆铜凭据及已导出的双网表。
 2　点击配置。选求解模型，核实材料与层距。采样通道页可添加分流候选，端口页选中一行再点选焊盘，正反方向与接触尺寸需人工确认。
@@ -475,6 +484,9 @@ class Window(QMainWindow, Results):
         self.preparation = table([])
         self.preparation.cellClicked.connect(self.locate_preparation)
         self.preparation_tab = self.bottom.addTab(self.preparation, "分析准备")
+        self.revalidate_probe = {}
+        self.revalidate_button = None
+        self.delivery = None
         for w in (self.split, self.vert):
             w.setHandleWidth(4)
             w.setChildrenCollapsible(False)
@@ -930,8 +942,11 @@ class Window(QMainWindow, Results):
         self.taskrow = add(self.tasks, [TASK[kind], "运行中", "0", "正在启动"])
         self.tasks.scrollToBottom()
         self.tick()
-        if kind in NAMES:
+        if kind in NAMES or kind == "revalidate":
             self.bottom.setCurrentIndex(2)
+        if kind in ("revalidate", "probe") and self.revalidate_button:
+            self.revalidate_button.setEnabled(False)
+            self.probe_button.setEnabled(False)
         return True
 
     def output(self, p, n):
@@ -961,6 +976,8 @@ class Window(QMainWindow, Results):
         self.process = None
         self.cancel_pending = False
         self.generation += 1
+        if self.board and self.job in ("probe", "revalidate"):
+            self.refresh_preparation()
 
     def cancel(self):
         if self.process:
@@ -970,6 +987,14 @@ class Window(QMainWindow, Results):
             save_target = self.target if self.job == "save" else ""
             save_root = self.current if save_target else None
             self.generation += 1
+            if self.job == "revalidate":
+                # 不强杀持有 EDA 会话的进程，留出只读回查、关闭和清理的机会。
+                (self.current / "cancel").touch()
+                self.cancel_pending = True
+                self.stop.setEnabled(False)
+                p.finished.connect(lambda *_: self.finish_cancelled(p, "", None))
+                self.note("已请求取消 · 等待当前 EDA 调用返回并关闭隔离会话", GOLD)
+                return
             p.kill()
             finished = p.waitForFinished(3000)
             if not finished:
@@ -1018,6 +1043,18 @@ class Window(QMainWindow, Results):
                     self.changed()
                 raise ValueError(err)
             result = read(root / "done.json")
+            if kind in ("probe", "revalidate"):
+                if kind == "probe":
+                    self.revalidate_probe = result["probe"]
+                    self.note(self.revalidate_probe["reason"], AQUA if self.revalidate_probe["available"] else GOLD)
+                else:
+                    self.delivery = result["delivery"]
+                    self.note("复验通过 · 在分析准备中载入已复验副本与凭据", GREEN)
+                    self.bottom.show()
+                    self.bottom.setCurrentWidget(self.preparation)
+                self.remove_owned_root(root)
+                self.refresh_preparation()
+                return
             s = result["state"]
             if kind in ("open", "restore"):
                 data = read(root / "boards.json")
@@ -1032,6 +1069,8 @@ class Window(QMainWindow, Results):
                 self.dirty = bool(
                     (kind == "open" and s.get("config")) or s.get("migration_pending")
                 )
+                self.revalidate_probe = {}
+                self.delivery = None
                 sel = next(
                     i for i, b in enumerate(data["boards"]) if b["uuid"] == s["pcb"]
                 )
@@ -1070,6 +1109,8 @@ class Window(QMainWindow, Results):
                     )
                 if kind == "open" and "demo" in s and self.readiness["status"] == "可继续计算":
                     self.calculate("solve")
+                if self.can_probe():
+                    self.probe_eda()
             elif kind in NAMES:
                 self.state = s
                 self.calculation_failure = ""
@@ -1120,10 +1161,19 @@ class Window(QMainWindow, Results):
             if kind == "save":
                 self.pending_action = None
                 self.mark_dirty()
+            if kind == "probe":
+                self.revalidate_probe = {"available": False, "reason": f"探测失败 · {e}"}
+                self.refresh_preparation()
+                self.remove_owned_root(root)
+                self.note(self.revalidate_probe["reason"], GOLD)
+                return
             if self.board and kind in NAMES:
                 self.calculation_failure = str(e)
                 self.refresh_preparation()
             self.fail(str(e))
+            if kind == "revalidate":
+                self.delivery = None
+                self.refresh_preparation()
             if kind not in ("open", "restore"):
                 self.remove_owned_root(root)
 
@@ -1423,6 +1473,13 @@ class Window(QMainWindow, Results):
             self.preparation_tab, QColor(self.readiness_color)
         )
         rows = self.readiness["items"]
+        self.preparation.clearSpans()
+        if self.readiness["needs_revalidation"]:
+            rows.insert(0, {
+                "subject": "同版复验", "status": "NEEDS_REVIEW",
+                "evidence": "原工程只读", "location": b["uuid"],
+                "action": "隔离副本重铺复验", "diagnostic": None,
+            })
         fill(
             self.preparation,
             ["状态 / 来源", "对象 / 参数", "数值 / 检查依据", "定位", "建议动作"],
@@ -1454,6 +1511,67 @@ class Window(QMainWindow, Results):
             if "source_item" in row:
                 self.preparation.setRowHeight(i, 32)
         self.preparation.scrollToTop()
+        if self.readiness["needs_revalidation"]:
+            self.revalidation_controls()
+        else:
+            self.revalidate_button = self.probe_button = self.load_copy_button = None
+
+    def can_probe(self):
+        return (
+            self.readiness["needs_revalidation"] and not self.state.get("changed")
+            and self.board.get("edit_version") == "4.1.126"
+        )
+
+    def revalidation_controls(self):
+        # 把向导放在首行，用户无需横向滚动到建议动作列。
+        controls = QWidget()
+        layout = QHBoxLayout(controls)
+        layout.setContentsMargins(4, 2, 4, 2)
+        self.revalidate_button = button("隔离副本重铺复验", self.revalidate_pours)
+        self.probe_button = button("重新检测", self.probe_eda)
+        self.load_copy_button = button("载入已复验副本与凭据", self.load_verified_copy)
+        enabled = self.can_probe() and not self.process
+        self.revalidate_button.setEnabled(enabled and bool(self.revalidate_probe.get("available")))
+        self.probe_button.setEnabled(enabled)
+        self.load_copy_button.setVisible(bool(self.delivery))
+        self.load_copy_button.setEnabled(enabled and bool(self.delivery))
+        reason = self.revalidate_probe.get("reason", "正在检测本机同版客户端")
+        if not self.can_probe():
+            reason = "工程已变化，请重新打开" if self.state.get("changed") else "编辑版本未标定"
+        self.revalidate_button.setToolTip(reason)
+        hint = "复验通过 · " + self.delivery["path"] if self.delivery else reason + " · 原工程只读"
+        self.revalidate_hint = label(hint)
+        self.revalidate_hint.setTextFormat(Qt.PlainText)
+        self.revalidate_hint.setToolTip(hint)
+        self.revalidate_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        for widget in (self.load_copy_button, self.revalidate_button, self.probe_button):
+            layout.addWidget(widget)
+        layout.addWidget(self.revalidate_hint, 1)
+        self.preparation.setSpan(0, 0, 1, self.preparation.columnCount())
+        self.preparation.setCellWidget(0, 0, controls)
+        self.preparation.setRowHeight(0, max(38, controls.sizeHint().height()))
+
+    def probe_eda(self):
+        if self.can_probe() and not self.process:
+            self.start("probe", {})
+
+    def revalidate_pours(self):
+        if not self.can_probe() or not self.revalidate_probe.get("available") or self.process:
+            return False
+        target = QFileDialog.getExistingDirectory(
+            self, "选择输出父目录 · 将新建隔离副本和凭据，原工程只读"
+        )
+        return bool(target) and self.start("revalidate", target=target)
+
+    def load_verified_copy(self):
+        if not self.delivery or self.process or self.state.get("changed"):
+            return
+        d = self.delivery
+        extra = {"pcb": d["pcb"], "proof": d["proof"], "verified_delivery": d}
+        config = self.state.get("config")
+        if config and not config.get("input_sha256"):
+            extra.update(config=deepcopy(config), confirmed=False, source="副本工况 · 请重新确认端口与材料")
+        self.open_path(d["path"], **extra)
 
     def locate_preparation(self, i, _column):
         row = self.readiness["items"][i]

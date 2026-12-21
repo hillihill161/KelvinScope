@@ -335,4 +335,15 @@ def summarize(
                 "diagnostic": None,
             }
         )
-    return {"status": overall, "items": rows, "source_summary": source_summary}
+    # 衍生 OPEN 已由 _open 核对未通过的父覆铜，纯物理断路不启动探针。
+    needs_proof = not verified and (
+        bool(checks)
+        or any(
+            d["code"] in {"BAD_POURED", "NO_POURED", "BAD_POUR_PROOF"}
+            for d in diagnostics
+        )
+    )
+    return {
+        "status": overall, "items": rows, "source_summary": source_summary,
+        "needs_revalidation": needs_proof,
+    }

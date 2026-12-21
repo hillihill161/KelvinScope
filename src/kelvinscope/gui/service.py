@@ -9,6 +9,7 @@ import os
 import shutil
 import struct
 import sys
+import tempfile
 import time
 import zipfile
 from datetime import datetime
@@ -601,6 +602,39 @@ def compute(kind, s, dirs, root):
     s.setdefault("times", {})[kind] = datetime.now().isoformat(timespec="seconds")
 
 
+def revalidate(s, root, target):
+    """交付结果独立于会话。用户选择载入时再按工程打开流程核验。"""
+    from ..proof import digest
+    from ..revalidation import run_revalidation
+
+    if not target:
+        raise ValueError("请选择独立的复验输出父目录")
+    parent = destination(s, target, session_file=False)
+    source = entry(s["path"])
+    if s.get("changed") or stamps(s) != s["stamps"]:
+        raise ValueError("INPUT_CHANGED · 工程或凭据已变化，请重新打开")
+    out = Path(tempfile.mkdtemp(prefix="KelvinScope-verify-", dir=parent))
+    print("复验交付目录 ·", out, flush=True)
+    proof = out / "pour-proof.json"
+    copy_to = out / "project"
+    result = run_revalidation(
+        source, pcb=s["pcb"], copy_to=copy_to, output=proof,
+        progress=lambda text: print(text, flush=True),
+        cancelled=(root / "cancel").exists,
+        expected_digest=digest(s["stamps"][0]["files"]),
+    )
+    if (
+        result["status"] != "PASS" or result["pcb"] != s["pcb"]
+        or result["source_input_sha256"] != digest(s["stamps"][0]["files"])
+        or result["input_sha256"] == result["source_input_sha256"]
+        or Path(result["path"]).resolve() != copy_to / source.name
+        or Path(result["proof"]).resolve() != proof
+        or not proof.is_file() or sha(proof) != result["proof_sha256"]
+    ):
+        raise ValueError("复验交付副本或凭据归属不符")
+    return result
+
+
 def files(dirs):
     for kind, folder in dirs.items():
         for p in Path(folder).rglob("*"):
@@ -980,10 +1014,33 @@ def export(s, dirs, target, root):
 def run(root):
     job = read(root / "job.json")
     s, kind, dirs = job["state"], job["kind"], job["dirs"]
+    if kind == "probe":
+        from ..revalidation import probe_eda_revalidation
+
+        write(root / "done.json", {"probe": probe_eda_revalidation()})
+        return
     if kind == "open":
-        load(s, root)
+        delivery = s.pop("verified_delivery", None)
+        load(s, root, validate_explicit_proof=bool(delivery))
+        if delivery:
+            from ..proof import METHOD, digest
+
+            b = read(root / "boards.json")["boards"][0]
+            proof = b.get("pour_proof") or {}
+            if (
+                b["uuid"] != delivery["pcb"] or proof.get("method") != METHOD
+                or proof.get("input_sha256") != delivery["input_sha256"]
+                or digest(s["stamps"][0]["files"]) != delivery["input_sha256"]
+                or proof.get("sha256") != delivery["proof_sha256"]
+                or proof.get("sha256") != s["stamps"][0]["proof"]
+            ):
+                raise ValueError("已复验副本或凭据发生变化，请重新复核")
     elif kind == "restore":
         s, dirs = reopen(Path(job["target"]), root, s.get("relocate"))
+    elif kind == "revalidate":
+        delivery = revalidate(s, root, job["target"])
+        write(root / "done.json", {"delivery": delivery})
+        return
     else:
         if s.get("changed") and kind in RESULT:
             raise ValueError("INPUT_CHANGED · 请先重新打开 PCB")

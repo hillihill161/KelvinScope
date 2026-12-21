@@ -33,6 +33,7 @@ if (rebuild) {
     return {project: {uuid: p.uuid, name: p.name}, board, before: current, rebuilt, save};
 }
 const drc = await eda.pcb_Drc.check(true, false, false);
+if (drc !== true) return {project: {uuid: p.uuid, name: p.name}, board, reloaded: current, drc};
 const file = await eda.pcb_ManufactureData.getGerberFile(undefined, false, 'mm');
 if (!file?.size) throw Error("empty Gerber");
 const b64 = await new Promise((resolve, reject) => {

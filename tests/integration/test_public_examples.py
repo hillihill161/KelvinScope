@@ -21,6 +21,7 @@ def config(name):
     return json.loads((ROOT / f"examples/dc/{name}.json").read_text("utf8"))
 
 
+@pytest.mark.slow
 def test_adaptive_optimization_and_comparison(tmp_path):
     revision = ROOT / "examples/revision"
     cfg = json.loads((revision / "config.json").read_bytes())
@@ -73,6 +74,7 @@ def test_public_fault_cases_remain_rejected(name, diagnostic):
         solve_project(PUBLIC, config(name))
 
 
+@pytest.mark.slow
 def test_public_optimize_compare_roundtrip(tmp_path):
     cfg = config("optimize")
     cfg["optimization"].update(radius_mm=2, step_mm=1, refine=1, top=3)
@@ -295,6 +297,7 @@ def test_public_example_eprj3_client_completeness():
         assert cfg["pcb"] in allowed, f"{cfg_path} 的 pcb={cfg['pcb']!r} 不在 {allowed} 中"
 
 
+@pytest.mark.slow
 def test_public_showcase_b41_ina219_with_pour_proof():
     """校验公开真实板示范工程 B41 的精确文件清单、同版覆铜凭据解析与配置契约。"""
     showcase = ROOT / "examples/showcase/b41-ina219"
@@ -332,6 +335,7 @@ def test_public_showcase_b41_ina219_with_pour_proof():
     validate_differential({k: v for k, v in opt_cfg.items() if k != "optimization"})
 
 
+@pytest.mark.slow
 def test_public_showcase_kelvin_shunt_demo_end_to_end(tmp_path):
     """校验原创开尔文采样示范板的文件清单、离线解析、优化与改板对比闭环。"""
     showcase = ROOT / "examples/showcase/kelvin-shunt-demo"
@@ -418,6 +422,7 @@ def test_public_showcase_kelvin_shunt_demo_end_to_end(tmp_path):
     )
 
 
+@pytest.mark.slow
 def test_public_showcase_dual_shunt_crosstalk_end_to_end(tmp_path):
     """校验原创双路共地功率采样示范板的精确清单、跨通道串扰与消耦改板闭环。"""
     showcase = ROOT / "examples/showcase/dual-shunt-crosstalk"

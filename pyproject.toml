@@ -26,7 +26,10 @@ kelvinscope-gui = 'kelvinscope.gui.__main__:main'
 kelvinscope = "kelvinscope.cli:main"
 
 [tool.setuptools.package-data]
-kelvinscope = ["*.html", "legacy.js", "legacy_verify.js", "dc/*.html"]
+kelvinscope = ["*.html", "legacy.js", "legacy_verify.js", "revalidation.js", "dc/*.html"]
 
 [tool.pytest.ini_options]
 testpaths=["tests/unit", "tests/integration"]
+markers = [
+    "slow: 耗时的端到端、桌面或大网格集成用例",
+]

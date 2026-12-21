@@ -23,6 +23,8 @@ from kelvinscope.gui.service import destination, read, sha
 from kelvinscope.gui.style import theme
 from kelvinscope.gui.window import DEMO_GROUPS, DEMOS, Window, examples
 
+pytestmark = pytest.mark.slow
+
 ROOT = Path(__file__).resolve().parents[2]
 BAR = ROOT / "examples/fem/K01-Bar"
 DUAL = ROOT / "examples/fem/KS-Layers"
@@ -48,6 +50,7 @@ def app():
 @pytest.fixture
 def window(app, tmp_path, monkeypatch):
     monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("KELVINSCOPE_EDA_CLI", str(tmp_path / "missing-cli.exe"))
     win = Window(QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
     win.show()
     app.processEvents()
@@ -270,12 +273,11 @@ def test_preparation_unknown_version_never_auto_starts(window, tmp_path):
     assert "4.1.128" in w.preparation.item(0, 2).text()
 
 
-def test_preparation_open_from_unverified_cache(window, factory, tmp_path, monkeypatch):
+def unverified_project(factory):
     from conftest import head, pad, record
 
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated"))
     rect = [["R", 0, 100, 100, 100, 0, 0]]
-    entry = factory(
+    return factory(
         [
             head(),
             record("BOARD", "board", {"path": rect}),
@@ -309,6 +311,11 @@ def test_preparation_open_from_unverified_cache(window, factory, tmp_path, monke
         ]
     )
 
+
+def test_preparation_open_from_unverified_cache(window, factory, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated"))
+    entry = unverified_project(factory)
+
     def snapshot():
         return {p: sha(p) for p in entry.parent.rglob("*") if p.is_file()}
 
@@ -323,8 +330,76 @@ def test_preparation_open_from_unverified_cache(window, factory, tmp_path, monke
     assert w.preparation.item(i, 0).text() == "需复核"
     assert "衍生 OPEN" in w.preparation.item(i, 2).text()
     assert "plane" in w.preparation.item(i, 2).text()
+    assert w.revalidate_button.isVisible() and not w.revalidate_button.isEnabled()
+    assert "未安装" in w.revalidate_button.toolTip() and "未安装" in w.revalidate_hint.text()
     w.calculate("solve")
     assert not w.process and snapshot() == original
+
+
+@pytest.mark.parametrize("fault", ["", "empty", "drc", "gerber", "cancel"])
+def test_revalidation_wizard(window, factory, tmp_path, monkeypatch, fault):
+    from PySide6.QtCore import QProcess
+    from PySide6.QtWidgets import QFileDialog
+
+    from kelvinscope.gui import window as desktop
+    from kelvinscope.proof import METHOD, digest
+
+    # 只在测试进程启动命令中注入替身。真实子进程仍运行 service 的完整任务协议。
+    bootstrap = """
+import runpy, sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / "tests/unit"))
+from revalidation_stub import EditorStub
+from kelvinscope import revalidation
+stub = EditorStub(sys.argv.pop(1), sys.argv.pop(1))
+revalidation.cli = stub.cli
+revalidation.compare_cam = stub.compare_cam
+runpy.run_module("kelvinscope.gui.service", run_name="__main__")
+"""
+
+    class OfflineProcess(QProcess):
+        def start(self, exe, args):
+            if read(Path(args[-1]) / "job.json")["kind"] in ("probe", "revalidate"):
+                args = [*args[:args.index("-m")], "-c", bootstrap, str(tmp_path), fault, args[-1]]
+            super().start(exe, args)
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated"))
+    monkeypatch.setattr(desktop, "QProcess", OfflineProcess)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
+    entry = unverified_project(factory)
+    original = {p: sha(p) for p in entry.parent.rglob("*") if p.is_file()}
+    w = window
+    w.open_path(entry)
+    done(w)
+    assert w.readiness["status"] == "已阻断" and w.revalidate_button.isEnabled()
+    w.revalidate_button.click()
+    assert w.process and w.job == "revalidate"
+    if fault == "cancel":
+        wait_for(lambda: "重铺并保存隔离副本" in w.log.toPlainText())
+        w.cancel()
+    done(w, fail=fault not in ("", "cancel"))
+    assert Path(w.state["path"]) == entry and w.readiness["status"] == "已阻断"
+    assert not w.state.get("proof") and w.board["blocked"]
+    if fault:
+        assert not w.delivery and not list(tmp_path.rglob("pour-proof.json"))
+        if fault != "cancel":
+            error = read(next(tmp_path.rglob("pour-proof-failure.json")))
+            assert not error["proof_generated"] and error["stage"] in w.last_error
+    else:
+        assert w.load_copy_button.isVisible() and "复验通过" in w.status.text()
+        w.load_copy_button.click()
+        done(w)
+        assert Path(w.state["path"]) != entry
+        proof_path = Path(w.state["proof"])
+        proof = read(proof_path)
+        assert proof_path.parent / "project" == Path(w.state["path"]).parent
+        assert proof["method"] == METHOD
+        assert proof["input_sha256"] == digest(w.state["stamps"][0]["files"]) != proof["source_input_sha256"]
+        assert w.readiness["status"] in ("可继续计算", "需确认")
+        assert not w.board["blocked"] and not w.readiness["needs_revalidation"]
+        assert w.board["pour_proof"]["sha256"] == sha(proof_path)
+        assert not w.results and w.session_path == ""
+    assert original == {p: sha(p) for p in entry.parent.rglob("*") if p.is_file()}
 
 
 def test_save_reopen_history_and_input_change(window, tmp_path):
@@ -444,6 +519,22 @@ def test_ctrl_s_migrates_only_to_new_file(window, tmp_path, monkeypatch):
             if name != "session.json":
                 assert hashlib.sha256(archive.read(name)).hexdigest() == checksum
     assert sha(old) == before
+
+
+def test_grid_noise_is_highlighted_and_unrecommended(window):
+    cfg = read(REV / "config.json")
+    cfg["cases_a"] = [{"X": 0}]
+    window.open_path(REV / "before", config=cfg, confirmed=True)
+    done(window)
+    window.calculate("optimize")
+    done(window)
+    channel = window.results["optimize"]["channels"][0]
+    assert not channel["recommended"] and channel["grid_stability"]["status"] == "indistinguishable_from_grid_noise"
+    item = window.ranks.item(0, 1)
+    assert item.text() == "当前网格无法可靠区分"
+    assert item.background().style() != Qt.NoBrush
+    assert "当前网格无法可靠区分" in window.properties[3].toPlainText()
+    assert_grid_display(window)
 
 
 def test_revision_recommendation_export_and_restore(window, tmp_path):
@@ -865,6 +956,32 @@ def test_welcome_groups_menu_and_layout(window):
             prev_bottom = bottom_right.y()
 
 
+def assert_grid_display(w):
+    import json
+
+    folder = Path(w.dirs["optimize"])
+    raw = read(folder / "optimization.json")
+    page = (folder / "index.html").read_text("utf8")
+    embedded = json.loads(page.split('id="data">')[1].split("</script>")[0])
+    headers = [w.ranks.horizontalHeaderItem(j).text() for j in range(w.ranks.columnCount())]
+    assert headers[1:6] == ["可靠性状态", "最坏 mA", "预测改善 mA", "网格波动 mA", "接触/偏移余量 mA"]
+    for i, c in enumerate(w.results["optimize"]["channels"]):
+        g = c["grid_stability"]
+        assert g == raw["channels"][i]["grid_stability"] == embedded["channels"][i]["grid_stability"]
+        assert g["groups"] and g["target_changes"]["baseline"]
+        assert g["fine_top_k"] == raw["channels"][i].get("pair_order", [])[:5]
+        if c["top"]:
+            assert g["target_changes"]["best"] and g["coarse_top_k"]
+            assert g["status"] == c["top"][0]["reliability_status"]
+        if c["recommended"]:
+            assert g["predicted_improvement_a"] > g["grid_fluctuation_a"]
+        if i == w.canvas.ch:
+            for j, q in enumerate(c["top"]):
+                assert w.ranks.item(j, 1).text() == q["reliability_label"]
+                for col, key in [(3, "improvement_ma"), (4, "mesh_ma"), (5, "margin_ma")]:
+                    assert w.ranks.item(j, col).text() == f"{q[key]:.6g}"
+
+
 def test_showcase_kelvin_shunt_demo_flow(window, tmp_path):
     w = window
     w.demo_buttons["kelvin_shunt"].click()
@@ -882,6 +999,7 @@ def test_showcase_kelvin_shunt_demo_flow(window, tmp_path):
 
     w.calculate("optimize")
     done(w)
+    assert_grid_display(w)
     assert w.ranks.rowCount() > 0 and w.canvas.mode == 8
     w.candidate(0)
 
@@ -931,6 +1049,7 @@ def test_showcase_dual_shunt_crosstalk_demo_flow(window, tmp_path):
 
     w.calculate("optimize")
     done(w)
+    assert_grid_display(w)
     assert w.ranks.rowCount() > 0 and w.canvas.mode == 8
     w.candidate(0)
 
@@ -1003,6 +1122,7 @@ def test_showcase_b41_ina219_demo_with_pour_proof(window, tmp_path):
     w.calculate("optimize")
     done(w)
     assert "optimize" in w.results
+    assert_grid_display(w)
     assert w.results["optimize"]["status"] == "evaluated"
     assert w.results["optimize"]["order"] == ["INA219_R10"]
     assert w.results["optimize"]["channels"][0]["channel"] == "INA219_R10"
