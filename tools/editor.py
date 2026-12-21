@@ -9,21 +9,12 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from kelvinscope.eda_cli import cli
 from tools.paths import private_root
 
+__all__ = ["cli", "run", "save", "subprocess"]
+
 out = private_root() / "KelvinScope/outputs/evidence"
-
-
-def cli(*args, raw=False):
-    r = subprocess.run(
-        ["lceda-pro.exe", *args], capture_output=True, timeout=150, check=False
-    )
-    data = json.loads(r.stdout)
-    if r.returncode or not data.get("ok"):
-        if raw:
-            return data
-        raise RuntimeError(data)
-    return data if raw else data["value"]
 
 
 def save(name, obj):

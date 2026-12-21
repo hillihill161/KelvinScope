@@ -3,7 +3,6 @@
 import base64
 import io
 import json
-import os
 import shutil
 import subprocess
 import zipfile
@@ -12,6 +11,7 @@ from hashlib import file_digest, sha256
 from importlib.util import find_spec
 from pathlib import Path
 
+from .eda_cli import find_cli
 from .parser import issue, loads, number, read_stream, string
 from .tempfiles import temporary_copy
 
@@ -22,12 +22,8 @@ def require(ok, message):
 
 
 def executable():
-    name = os.environ.get("KELVINSCOPE_EDA_CLI")
-    path = (
-        shutil.which(name)
-        if name
-        else shutil.which("lceda-pro") or shutil.which("easyeda-pro")
-    )
+    name = find_cli()
+    path = shutil.which(name) if name else None
     require(
         path,
         "未找到嘉立创专业版 CLI，请安装并启动客户端，或设置 KELVINSCOPE_EDA_CLI 为可执行文件路径",
