@@ -11,7 +11,7 @@ from .api import analyze, export
 from .parser import check_output, loads, project_entry
 
 
-def main(argv=None):
+def main(argv=None, *, source_state=None):
     cli = argparse.ArgumentParser(
         prog="kelvinscope",
         description="嘉立创 EDA 专业版 · .eprj3 离线分析 / .eprj2 通过本机 EDA CLI 读取副本",
@@ -33,6 +33,9 @@ def main(argv=None):
     )
     solve.add_argument("-o", "--output", type=Path, required=True, help="独立输出目录")
     solve.add_argument("--pour-proof", type=Path, help="可信的同版重铺复验 JSON")
+    electrothermal = sub.add_parser("electrothermal", help="受控稳态电热交替迭代，结果独立保存")
+    electrothermal.add_argument("config", type=Path, help="稳态电热输入 JSON")
+    electrothermal.add_argument("-o", "--output", type=Path, required=True, help="独立电热结果目录")
     opt = sub.add_parser("optimize", help="只读搜索 Kelvin 差分取样点并比较接触与网格")
     opt.add_argument("path", type=Path, help=".eprj3 工程目录或入口")
     opt.add_argument("--config", type=Path, required=True, help="differential 工况与 optimization 设置")
@@ -81,15 +84,19 @@ def main(argv=None):
         if a.cmd == "compare":
             from .dc.comparison import command
 
-            return command(a)
+            return command(a, source_state=source_state)
         if a.cmd == "optimize":
             from .dc.optimization_report import command
 
-            return command(a.path, a.config, a.output, pour_proof=a.pour_proof)
+            return command(a.path, a.config, a.output, pour_proof=a.pour_proof, source_state=source_state)
         if a.cmd == "solve":
             from .dc.report import command
 
-            return command(a.path, a.config, a.output, pour_proof=a.pour_proof)
+            return command(a.path, a.config, a.output, pour_proof=a.pour_proof, source_state=source_state)
+        if a.cmd == "electrothermal":
+            from .electrothermal import command
+
+            return command(a.config, a.output)
         entry = project_entry(a.path)
         if a.cmd in ("parse", "render"):
             check_output(entry, a.output)
