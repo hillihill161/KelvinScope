@@ -1,6 +1,10 @@
 import json
+import math
+
+import pytest
 
 from kelvinscope.electrothermal import (
+    ElectroThermalError,
     boundary_sensitivity,
     check_inputs,
     compare_temperatures,
@@ -249,3 +253,152 @@ def test_electrothermal_outputs_are_separate_files(tmp_path):
     assert not (output / "dc.json").exists()
     saved = json.loads((output / "electrothermal.json").read_text(encoding="utf-8"))
     assert saved["schema"] == "kelvinscope.electrothermal.1"
+
+
+def test_thermal_resistance_boundary_matches_equivalent_conductance():
+    resistance_config = complete_config()
+    resistance_config["thermal"]["boundaries"] = [
+        {
+            "node": "mount",
+            "type": "thermal_resistance",
+            "resistance_k_per_w": 0.2,
+            "source": source("thermal-resistance"),
+        }
+    ]
+    conductance_config = complete_config()
+    conductance_config["thermal"]["boundaries"][0]["conductance_w_per_k"] = 5.0
+
+    resistance_result = run_electrothermal(resistance_config, perform_sensitivity=False)
+    conductance_result = run_electrothermal(conductance_config, perform_sensitivity=False)
+
+    assert resistance_result["status"] == conductance_result["status"] == "converged"
+    assert resistance_result["temperatures_c"] == conductance_result["temperatures_c"]
+    assert resistance_result["energy"] == conductance_result["energy"]
+
+
+def test_nonpositive_thermal_resistance_is_safely_blocked():
+    for value in (0, -1, math.nan):
+        config = complete_config()
+        config["thermal"]["boundaries"] = [
+            {
+                "node": "mount",
+                "type": "thermal_resistance",
+                "resistance_k_per_w": value,
+                "source": source("thermal-resistance"),
+            }
+        ]
+        result = run_electrothermal(config, perform_sensitivity=False)
+        assert result["status"] == "failed"
+        assert result["stop_reason"] == "THERMAL_BOUNDARY"
+
+
+def test_thermal_resistance_sensitivity_scales_like_conductance():
+    resistance_config = complete_config()
+    resistance_config["thermal"]["boundaries"] = [
+        {
+            "node": "mount",
+            "type": "thermal_resistance",
+            "thermal_resistance_k_per_w": 0.2,
+            "source": source("thermal-resistance"),
+        }
+    ]
+    conductance_config = complete_config()
+    conductance_config["thermal"]["boundaries"][0]["conductance_w_per_k"] = 5.0
+
+    resistance = boundary_sensitivity(resistance_config)
+    conductance = boundary_sensitivity(conductance_config)
+
+    assert resistance["status"] == conductance["status"] == "complete"
+    assert resistance["summary"]["scalable_boundary_count"] == 1
+    assert resistance["cases"] == conductance["cases"]
+    assert resistance["cases"][0]["max_temperature_c"] > resistance["cases"][-1]["max_temperature_c"]
+
+
+def test_boundary_sensitivity_warm_start_matches_cold_start():
+    config = complete_config()
+    config["solver"]["relaxation"] = 0.5
+    config["thermal"]["boundaries"] = [
+        {
+            "node": "mount",
+            "type": "thermal_resistance",
+            "resistance_k_per_w": 0.2,
+            "source": source("thermal-resistance"),
+        }
+    ]
+    baseline = run_electrothermal(config, perform_sensitivity=False)
+    cold = boundary_sensitivity(config)
+    warm = boundary_sensitivity(config, initial_temperature_c=baseline["temperatures_c"])
+
+    assert baseline["status"] == "converged"
+    assert [case["factor"] for case in warm["cases"]] == [case["factor"] for case in cold["cases"]]
+    assert [case["status"] for case in warm["cases"]] == [case["status"] for case in cold["cases"]]
+    for warm_case, cold_case in zip(warm["cases"], cold["cases"]):
+        assert warm_case["max_temperature_c"] == pytest.approx(cold_case["max_temperature_c"])
+        assert warm_case["total_power_w"] == pytest.approx(cold_case["total_power_w"])
+
+
+def test_warm_start_requires_adjacent_resistance_and_power_round():
+    config = complete_config()
+    config["solver"].update(
+        temperature_tolerance_c=100.0,
+        resistance_tolerance_rel=1e-12,
+        power_tolerance_rel=1e-12,
+        max_iterations=20,
+    )
+    baseline = run_electrothermal(config, perform_sensitivity=False)
+    warm = run_electrothermal(
+        config,
+        initial_temperature_c=baseline["temperatures_c"],
+        perform_sensitivity=False,
+    )
+
+    assert baseline["status"] == warm["status"] == "converged"
+    assert len(warm["iterations"]) >= 2
+    assert warm["iterations"][0]["resistance_change_rel"] == 0.0
+    assert warm["iterations"][0]["power_change_rel"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "boundary_update",
+    [
+        {"resistance_k_per_w": 0.2, "conductance_w_per_k": 5.0},
+        {"resistance_k_per_w": 0.2, "thermal_resistance_k_per_w": 0.3},
+        {"resistance_k_per_w": 0.2, "h_w_m2k": 10.0},
+    ],
+)
+def test_thermal_resistance_boundary_rejects_conflicting_parameters(boundary_update):
+    config = complete_config()
+    boundary = {
+        "node": "mount",
+        "type": "thermal_resistance",
+        "source": source("thermal-resistance"),
+        **boundary_update,
+    }
+    config["thermal"]["boundaries"] = [boundary]
+
+    with pytest.raises(ElectroThermalError, match="THERMAL_BOUNDARY"):
+        boundary_sensitivity(config)
+    result = run_electrothermal(config, perform_sensitivity=False)
+    assert result["status"] == "failed"
+    assert result["stop_reason"] == "THERMAL_BOUNDARY"
+
+
+def test_thermal_resistance_boundary_scales_redundant_equal_aliases():
+    config = complete_config()
+    config["thermal"]["boundaries"] = [
+        {
+            "node": "mount",
+            "type": "thermal_resistance",
+            "resistance_k_per_w": 0.2,
+            "thermal_resistance_k_per_w": 0.2,
+            "source": source("thermal-resistance"),
+        }
+    ]
+
+    sensitivity = boundary_sensitivity(config)
+    assert sensitivity["status"] == "complete"
+    assert [case["status"] for case in sensitivity["cases"]] == [
+        "converged",
+        "converged",
+        "converged",
+    ]

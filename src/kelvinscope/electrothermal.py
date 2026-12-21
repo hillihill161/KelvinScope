@@ -43,6 +43,46 @@ def _nonnegative(value: Any) -> bool:
     return _finite(value) and float(value) >= 0
 
 
+def _validate_thermal_resistance_boundary(boundary: Mapping[str, Any], *, node: str = "") -> None:
+    """检查热阻边界的字段是否互斥且没有含义冲突。"""
+
+    if str(boundary.get("type", "convection")).lower() != "thermal_resistance":
+        return
+    resistance_names = [
+        name
+        for name in ("resistance_k_per_w", "thermal_resistance_k_per_w")
+        if name in boundary
+    ]
+    conductance_names = [
+        name
+        for name in (
+            "conductance_w_per_k",
+            "conductance",
+            "g_w_per_k",
+            "h_w_m2k",
+            "h_w_per_m2k",
+        )
+        if name in boundary
+    ]
+    if len(resistance_names) > 1:
+        first, second = resistance_names[:2]
+        if boundary[first] != boundary[second]:
+            raise ElectroThermalError(
+                "THERMAL_BOUNDARY",
+                "thermal_resistance 边界的热阻别名值不一致",
+                node=node,
+                fields=resistance_names,
+            )
+    if resistance_names and conductance_names:
+        raise ElectroThermalError(
+            "THERMAL_BOUNDARY",
+            "thermal_resistance 边界不能同时提供热阻和导热/对流参数",
+            node=node,
+            resistance_fields=resistance_names,
+            conductance_fields=conductance_names,
+        )
+
+
 def _source(item: Any) -> dict[str, Any] | None:
     if not isinstance(item, Mapping):
         return None
@@ -324,7 +364,35 @@ def _boundary_data(config: Mapping[str, Any], index: Mapping[str, int]) -> tuple
             continue
         if kind not in {"convection", "conductance", "thermal_resistance"}:
             raise ElectroThermalError("THERMAL_BOUNDARY", f"不支持的热边界类型 {kind}")
-        g = _value(boundary, "conductance_w_per_k", "conductance", "g_w_per_k")
+        _validate_thermal_resistance_boundary(boundary, node=node)
+        g = None
+        resistance_name = next(
+            (
+                name
+                for name in ("resistance_k_per_w", "thermal_resistance_k_per_w")
+                if name in boundary
+            ),
+            None,
+        )
+        if kind == "thermal_resistance" and resistance_name is not None:
+            resistance = boundary[resistance_name]
+            if not _positive(resistance):
+                raise ElectroThermalError(
+                    "THERMAL_BOUNDARY",
+                    "热阻需要有限且严格为正",
+                    node=node,
+                    resistance_k_per_w=resistance,
+                )
+            g = 1.0 / float(resistance)
+            if not _finite(g):
+                raise ElectroThermalError(
+                    "THERMAL_BOUNDARY",
+                    "热阻换算后的导热系数不是有限数",
+                    node=node,
+                    resistance_k_per_w=resistance,
+                )
+        if g is None:
+            g = _value(boundary, "conductance_w_per_k", "conductance", "g_w_per_k")
         if not _positive(g):
             h = _value(boundary, "h_w_m2k", "h_w_per_m2k")
             area = _value(boundary, "area_m2")
@@ -632,6 +700,7 @@ def run_electrothermal(
     electrical_solver: Callable | None = None,
     output_dir: str | Path | None = None,
     perform_sensitivity: bool = True,
+    initial_temperature_c: Mapping[str, float] | float | None = None,
 ) -> dict[str, Any]:
     """运行受控稳态电热交替迭代。
 
@@ -684,7 +753,11 @@ def run_electrothermal(
 
     ambient = float(config["ambient"]["temperature_c"])
     ids, _ = _nodes(config)
-    initial = config.get("initial_temperature_c", ambient)
+    initial = (
+        config.get("initial_temperature_c", ambient)
+        if initial_temperature_c is None
+        else initial_temperature_c
+    )
     if isinstance(initial, Mapping):
         temperatures = {node: float(initial.get(node, ambient)) for node in ids}
     else:
@@ -802,7 +875,13 @@ def run_electrothermal(
             last_electrical = electrical
             last_thermal = thermal
             break
-        if temp_delta <= temp_tol and resistance_delta <= resistance_tol and power_delta <= power_tol:
+        if (
+            previous_resistance is not None
+            and previous_power is not None
+            and temp_delta <= temp_tol
+            and resistance_delta <= resistance_tol
+            and power_delta <= power_tol
+        ):
             status = "converged"
             stop_reason = "all_tolerances_met"
             temperatures = updated
@@ -838,7 +917,11 @@ def run_electrothermal(
     if status in {"converged", "nonconverged"}:
         base["temperature_comparison"] = compare_temperatures(base, config)
         if perform_sensitivity:
-            base["boundary_sensitivity"] = boundary_sensitivity(config, electrical_solver=electrical_solver)
+            base["boundary_sensitivity"] = boundary_sensitivity(
+                config,
+                electrical_solver=electrical_solver,
+                initial_temperature_c=temperatures if status == "converged" else None,
+            )
     elif status == "power_unbalanced":
         base["temperature_comparison"] = {"status": "not_run_power_unbalanced", "comparisons": []}
     else:
@@ -859,6 +942,7 @@ def boundary_sensitivity(
     *,
     factors: Sequence[float] = (0.5, 1.0, 2.0),
     electrical_solver: Callable | None = None,
+    initial_temperature_c: Mapping[str, float] | float | None = None,
 ) -> dict[str, Any]:
     """按边界导热系数比例重复求解，保存边界假设敏感性。"""
 
@@ -877,14 +961,40 @@ def boundary_sensitivity(
             if not isinstance(boundary, dict):
                 continue
             kind = str(boundary.get("type", "convection")).lower()
-            if kind in {"convection", "conductance", "thermal_resistance"}:
+            _validate_thermal_resistance_boundary(
+                boundary,
+                node=str(_value(boundary, "node", "region", default="")).strip(),
+            )
+            if kind == "thermal_resistance":
+                resistance_names = [
+                    name
+                    for name in ("resistance_k_per_w", "thermal_resistance_k_per_w")
+                    if name in boundary
+                ]
+                if resistance_names:
+                    if all(_positive(boundary.get(name)) for name in resistance_names):
+                        for name in resistance_names:
+                            boundary[name] = float(boundary[name]) / float(factor)
+                        scalable_boundaries.add((boundary_index, "thermal_resistance"))
+                elif _positive(boundary.get("conductance_w_per_k")):
+                    boundary["conductance_w_per_k"] = float(boundary["conductance_w_per_k"]) * float(factor)
+                    scalable_boundaries.add((boundary_index, "conductance"))
+                elif _positive(boundary.get("h_w_m2k")):
+                    boundary["h_w_m2k"] = float(boundary["h_w_m2k"]) * float(factor)
+                    scalable_boundaries.add((boundary_index, "h"))
+            elif kind in {"convection", "conductance"}:
                 if _positive(boundary.get("conductance_w_per_k")):
                     boundary["conductance_w_per_k"] = float(boundary["conductance_w_per_k"]) * float(factor)
                     scalable_boundaries.add((boundary_index, "conductance"))
                 elif _positive(boundary.get("h_w_m2k")):
                     boundary["h_w_m2k"] = float(boundary["h_w_m2k"]) * float(factor)
                     scalable_boundaries.add((boundary_index, "h"))
-        solved = run_electrothermal(variant, electrical_solver=electrical_solver, perform_sensitivity=False)
+        solved = run_electrothermal(
+            variant,
+            electrical_solver=electrical_solver,
+            perform_sensitivity=False,
+            initial_temperature_c=initial_temperature_c,
+        )
         max_temp = max(solved.get("temperatures_c", {}).values(), default=None)
         cases.append({
             "factor": float(factor),
