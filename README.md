@@ -18,6 +18,12 @@ KelvinScope 0.8.0 离线读取嘉立创 EDA 专业版 `.eprj3` 文件夹工程�
 
 本版的算法变化、复算字段与兼容性限制见[更新记录](CHANGELOG.md)。
 
+## 从分析准备到取样优化
+
+1. **先看分析准备。** 缺少可信覆铜时，摘要会指出受影响的焊盘和网络。只有在内存对照中恢复了连通，才将相应断路标作“衍生 OPEN”。这条解释不会解除阻断。可在准备页启动[隔离副本重铺复验](#隔离副本重铺与同版覆铜复验)。
+2. **逐项核对输入。** 点击参数行查看工程提取值、用户输入、模型假设或缺项，追溯来源对象、原值、单位、转换依据和影响。报告共用 `source_summary`。新版 `kelvinscope.session.2` 会话保存来源快照，旧会话在内存迁移，首次保存须另存新文件。
+3. **分开判断收益和排名。** 优化后查看桌面候选表或离线 `index.html`。`grid_stability` 和 `grid_stability.csv` 对照末两档电气网格的取样电位差、响应矩阵对角和交叉项、最坏工况误差及 Top-5 点对 ID。自适应网格同时记录顶点数。每组接触、偏移及最低收益门槛仍须通过。预测改善不大于网格波动时显示“当前网格无法可靠区分”，保留原位。名次待复核时，收益可能可区分，不能据此指定唯一最佳点。
+
 ## 独立复现
 
 在解压的项目目录打开 PowerShell。以下命令不依赖开发者目录、个人工程或系统已安装的 Python 包。需要 Windows x64 和 CPython 3.14，其他平台尚未验证本轮依赖锁。
@@ -84,28 +90,38 @@ python -m venv .venv
 
 ## 隔离副本重铺与同版覆铜复验
 
-离线解析绝不用 `POUR` 边框替代实体铜面，也不会修改原始工程。对于 `editVersion = 4.1.126` 且覆铜缓存早于版图或缺少制造层证明的 `.eprj3` 工程，可在安装并连通同版嘉立创 EDA 专业版 CLI（`HALF_OFFLINE` 或 `OFFLINE`）的本机，对**隔离副本**运行同版重铺与制造层核验，生成可追溯的 `pour-proof.json`：
+普通分析和内置示例可离线运行。**重新签发凭据**需要本机嘉立创 EDA 专业版 `4.1.126.e878aa07`、匹配的 CLI，以及 `OFFLINE` 或 `HALF_OFFLINE` 模式。使用 `KELVINSCOPE_EDA_CLI` 指定可执行文件，或在 `PATH` 中提供 `lceda-pro` 或 `easyeda-pro`。
+
+在 **分析准备 → 隔离副本重铺复验** 选择工程外的输出父目录。后台任务在临时完整副本上重铺、保存、重开、执行 DRC 并导出 Gerber 和钻孔资料。成功后点击 **载入已复验副本与凭据**。源文件保持只读。使用源码工具时，等价调用如下。
 
 ```powershell
-.\.venv\Scripts\python.exe -B -X utf8 -m tools.verify_pours 隔离副本工程目录 --output runs\pour-proof.json
-.\.venv\Scripts\kelvinscope.exe solve 隔离副本工程目录 --config 工况.json --pour-proof runs\pour-proof.json -o runs\solve-out
+.\.venv\Scripts\python.exe -B -X utf8 -m tools.verify_pours 工程目录 --pcb 目标板名 --copy-to runs\verify\project --output runs\verify\pour-proof.json
+.\.venv\Scripts\python.exe -B -X utf8 -m kelvinscope.cli solve runs\verify\project --config 副本工况.json --pour-proof runs\verify\pour-proof.json -o runs\solve-out
 ```
 
-`tools.verify_pours` 仅在编辑器项目根目录下的临时隐藏会话副本中执行重铺、保存、重开、DRC 与毫米制 Gerber/钻孔导出，逐层核对对称差 `< 0.001`、铜岛一一对应与镀孔/端点接触，结束时仅关闭本次 CLI 会话，原工程保持只读。对尚未获得同版制造层标定的编辑版本（例如 `4.1.128`），解析器与凭据校验保持安全阻断。
+`pour-proof.json` v2 只绑定交付副本的输入摘要和所选 PCB。复验还要求各层实铜、覆铜及钻孔的面积对称差比例均小于 `0.001`，并核对铜岛、镀孔与端点接触。失败时查看任务日志和 `pour-proof-failure.json`。原件与副本摘要相同、重铺为空、保存或重开异常、DRC 或制造层未通过时均不签发。
+
+## 统一性能基准与受控稳态电热
+
+从源码目录运行 `.\.venv\Scripts\python.exe -m tools.benchmark`，默认每个公开案例独立运行三次，汇总耗时中位数、内存、网格规模和数值质量。使用 `--case analytic-copper-bar --repetitions 1` 可快速验证流程，单次耗时不作性能验收依据。
+
+[受控稳态电热扩展](docs/稳态电热建模.md)通过 `electrothermal` 命令独立运行。先检查材料、热源、安装结构、散热边界及温度测量依据，再交替计算损耗和温度。结果单独记录收敛、能量平衡、边界敏感性及测点偏差，缺少必要输入时列出缺项。
 
 ## 测试与交付
 
-0.8.0 在 Windows x64（CPython 3.14.7）上完成全量回归：代码静态检查（`ruff check src tests`）0 告警；公开全量测试与显式私有回归 0 失败 / 0 跳过；历史隔离基线 3/3 通过；并在 MIT 许可外部 4 层开源工程 `KS-GH-019` 的 4.1.126 隔离副本上完成了同版 Gerber 覆铜复验（4 层铜面与钻孔对称差均 `< 1e-4`）及 `assumption` 假设工况下的多层差分求解、取样点优化与 CLI/GUI 一致性闭合。结论仍限于数值模型条件，未做实板物理测量校准。
-
-默认测试只读取仓库自带资料。完整授权工作区中的历史私有回归另行显式启用，缺少资料时立即失败。公开源码候选包不包含私有回归代码和私有数据。浏览器故障回归、离线 wheel 安装、源码候选包及便携包的构建方法见[交付与复现](docs/交付与复现.md)。
+默认测试只读取仓库自带资料。浏览器故障回归、离线 wheel 安装、源码候选包及便携包的构建方法见[交付与复现](docs/交付与复现.md)。
 
 便携包内含 CPython、Qt、NumPy、SciPy、Shapely，解压后运行 `SELF-TEST.cmd` 自检，双击 `KelvinScope.cmd` 启动 GUI 或另用 `RUN-DEMO.cmd` 生成报告。便携包仅支持 Windows x64。`.eprj2` 导入仍需本机 EDA 客户端及 Gerber 校验依赖，便携演示包只提供离线 `.eprj3` 链路。
 
 ## 验证边界
 
-- 受控单层直流案例有解析参考和独立数值回归。多层薄片与镀孔模型已有软件测试，实际材料、接触区和工况须由使用者确认，尚无实板校准。
-- 不支持的导电图元、缺失或过期的覆铜、网络接触冲突均保留可定位诊断。DRC 通过不能代替铜区和端口重建验证，部分旧板仍会被拒算。
-- 网格末两档变化门槛为 1%，KCL 和功率闭合门槛为 `1e-8`。这些检查不能证明相对真实物理模型的绝对误差。
+| 证据 | 可核对的内容 | 仍需确认 |
+|---|---|---|
+| 模型数值稳定性 | 网格变化、目标量与名次、KCL 和功率闭合 | 对离散网格的敏感度不能给出实际测量误差上界 |
+| 同版制造层工程复核 | 指定副本与编辑器读回、DRC、Gerber 及钻孔的一致性 | 板材、焊点与实际加工偏差 |
+| 实板物理校准 | 需要已知激励、温度、接触状态和带不确定度的仪器读数 | 公开示例未完成实板校准，不能用于投产判定 |
+
+- 不支持的导电图元、缺失或过期的覆铜、网络接触冲突均保留可定位诊断。DRC 不能代替铜区和端口重建验证。
+- 网格变化门槛为 1%，KCL 和功率闭合门槛为 `1e-8`。这些检查不能证明相对真实物理模型的绝对误差。
 - 推荐文件会回到原场核对坐标、响应及冗余读数。SHA-256 用于检测输入变化及意外损坏，不提供签名认证。
 - 本仓库本体源码采用 [MIT 许可证](LICENSE)。源码候选包与便携包仅包含 KelvinScope 自身代码、原创示范板（`examples/showcase/kelvin-shunt-demo/`、`examples/showcase/dual-shunt-crosstalk/`）、合成算法基准及已署名并完整保留 MIT 许可证的第三方开源示范工程（`examples/showcase/b41-ina219/`，来源 `dreamnotenough/wish2board`），不含其他第三方 `.eprj3` 样本或私人工程；便携包内置运行时、依赖与第三方示范工程均保留原始许可声明（见 `portable/THIRD-PARTY-NOTICES.md`）。
-- 外部开源工程（如 `KS-GH-019`）与私人工程（如 `FOC_1123_R02`）的定量闭环均基于显式声明的 `assumption` 铜厚、接触区与激励条件，**尚无实板物理测量校准**，不得将模型预测等同于实测结果。

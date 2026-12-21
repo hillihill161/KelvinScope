@@ -12,6 +12,7 @@ FILES = (
     "README.md",
     "KelvinScope.cmd",
     "docs/桌面使用说明.md",
+    "docs/稳态电热建模.md",
     "docs/批量核验.md",
     "CHANGELOG.md",
     "pyproject.toml",

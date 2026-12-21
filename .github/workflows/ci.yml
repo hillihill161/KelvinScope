@@ -34,7 +34,7 @@ jobs:
       - name: Lint and test installed product and public examples
         run: |
           Set-Location $env:KS_PROJECT
-          ./.venv/Scripts/python.exe -m ruff check src tests
+          ./.venv/Scripts/python.exe -m ruff check src tests tools
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -c "from pathlib import Path; import kelvinscope; p=Path(kelvinscope.__file__); print(p); assert 'site-packages' in p.parts"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -43,6 +43,35 @@ jobs:
           ./.venv/Scripts/python.exe -B -X utf8 -m tools.public_demo --output-root runs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe -B -X utf8 -m tools.build_source dist/KelvinScope-source.zip
+      - name: Verify source bundle in isolated directory
+        run: |
+          $projectRoot = (Resolve-Path $env:KS_PROJECT).Path
+          $python = Join-Path $projectRoot '.venv/Scripts/python.exe'
+          $archive = Join-Path $projectRoot 'dist/KelvinScope-source.zip'
+          $temporary = Join-Path ([System.IO.Path]::GetTempPath()) ('KelvinScope-source-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $temporary -ErrorAction Stop | Out-Null
+          try {
+            Expand-Archive -LiteralPath $archive -DestinationPath $temporary -ErrorAction Stop
+            $extracted = Join-Path $temporary 'KelvinScope'
+            Push-Location $extracted
+            $oldPythonPath = $env:PYTHONPATH
+            try {
+              $env:PYTHONPATH = Join-Path $extracted 'src'
+              & $python -B -X utf8 -c "from pathlib import Path; import kelvinscope; import tools.build_source; assert Path(kelvinscope.__file__).resolve().is_relative_to((Path.cwd() / 'src').resolve()); assert Path(tools.build_source.__file__).resolve().is_relative_to(Path.cwd().resolve())"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              & $python -B -X utf8 -m pytest -q --fail-on-skip tests/unit/test_benchmark.py tests/unit/test_electrothermal.py tests/unit/test_contact_sensitivity.py tests/unit/test_source_bundle.py tests/unit/test_editor.py tests/unit/test_revalidation.py tests/unit/test_grid_stability.py
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            finally {
+              $env:PYTHONPATH = $oldPythonPath
+              Pop-Location
+            }
+          }
+          finally {
+            if (Test-Path -LiteralPath $temporary) {
+              Remove-Item -LiteralPath $temporary -Recurse -Force
+            }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
