@@ -23,6 +23,23 @@ def txt(x):
     return escape(str(x)) if x not in (None, "") else "—"
 
 
+def candidate_row(k, q):
+    return [
+        k + 1,
+        q.get("reliability_label", "旧结果 · 请复算"),
+        num(q["robust_ma"]),
+        num(q["improvement_ma"]),
+        num(q["mesh_ma"]),
+        num(q.get("margin_ma")),
+        num(q["total_move_mm"]),
+        xy(q["plus"]["xy_mm"]),
+        xy(q["minus"]["xy_mm"]),
+        num(q["sensitivity_ma"]),
+        num(q.get("grid_to_improvement_ratio")),
+        q.get("pair_id", "—"),
+    ]
+
+
 def fill(table, cols, values):
     table.setUpdatesEnabled(False)
     table.clear()
@@ -282,37 +299,60 @@ class Results:
                 self.ranks,
                 [
                     "排名",
-                    "可信度",
+                    "可靠性状态",
                     "最坏 mA",
-                    "改善 mA",
+                    "预测改善 mA",
+                    "网格波动 mA",
+                    "接触/偏移余量 mA",
                     "总移动 mm",
                     "正端 X / Y mm",
                     "负端 X / Y mm",
                     "扰动 mA",
-                    "网格 mA",
+                    "波动 / 收益",
+                    "点对 ID",
                 ],
                 [
-                    [
-                        k + 1,
-                        "可试引" if q["reliable"] else "需复核",
-                        num(q["robust_ma"]),
-                        num(q["improvement_ma"]),
-                        num(q["total_move_mm"]),
-                        xy(q["plus"]["xy_mm"]),
-                        xy(q["minus"]["xy_mm"]),
-                        num(q["sensitivity_ma"]),
-                        num(q["mesh_ma"]),
-                    ]
+                    candidate_row(k, q)
                     for k, q in enumerate(a["top"])
                 ],
             )
+            for row_index, q in enumerate(a["top"]):
+                state = q.get("reliability_status")
+                if state and state != "reliable":
+                    item = self.ranks.item(row_index, 1)
+                    item.setBackground(QColor("#663326" if not q["reliable"] else "#524323"))
+                    item.setForeground(QColor("#ffdf98"))
+                    item.setToolTip(q["reliability_label"] + " · " + a["reason"])
             g = max(0, self.contact.currentIndex())
             details = [
                 ("原最坏 mA", num(a["baseline_ma"])),
                 ("可靠 / 总数", f"{a['reliable_pairs']} / {a['pairs']}"),
             ]
+            if grid := a.get("grid_stability"):
+                levels = grid["groups"][g]
+                details.extend([
+                    ("首选判定", grid["label"]),
+                    ("末两档顶点", f"{levels['coarse']['vertices']} → {levels['fine']['vertices']}"),
+                    ("粗档 Top-5 ID", " → ".join(map(str, grid["coarse_top_k"])) or "—"),
+                    ("细档 Top-5 ID", " → ".join(map(str, grid["fine_top_k"])) or "—"),
+                    ("首名 / 顺序变化", " / ".join("是" if grid[k] else "否" for k in ("top1_changed", "order_changed")) if grid["fine_top_k"] else "—"),
+                ])
+                for key, target in (("baseline", "基准"), ("best", "首选")):
+                    if change := grid["target_changes"][key]:
+                        details.extend([
+                            (target + " Δ取样 µV", num(change["sampling_potential_delta_v"], 1e6)),
+                            (target + " Δ对角 A/A", num(change["response_diagonal_max_delta_a_per_a"])),
+                            (target + " Δ交叉 mA/A", num(change["response_coupling_max_delta_ma_per_a"])),
+                            (target + " Δ最坏误差 mA", num(change["worst_case_error_delta_ma"])),
+                        ])
             if a["top"]:
                 q = a["top"][cv.rank]
+                details.extend([
+                    ("所选点对", q.get("reliability_label", "旧结果 · 请复算")),
+                    ("预测改善 mA", num(q["improvement_ma"])),
+                    ("网格波动 mA", num(q["mesh_ma"])),
+                    ("接触/偏移余量 mA", num(q.get("margin_ma"))),
+                ])
                 self.ranks.selectRow(cv.rank)
                 metrics = q["metrics"]
                 if g < len(metrics):
@@ -353,7 +393,11 @@ class Results:
             self.report(
                 a["action"],
                 details,
-                a["reason"] + "\n" + reasons + "\n局部试引，未完成实际布线或完整 DRC。",
+                a["reason"]
+                + "\n"
+                + reasons
+                + "\nTop-5 按全部可行点对排序。Δ 为各接触组末两档变化绝对值的最大值。"
+                + "\n局部试引，未完成实际布线或完整 DRC。",
                 3,
             )
         if v := self.results.get("compare"):

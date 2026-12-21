@@ -17,6 +17,9 @@ tr.pick{cursor:pointer}tr.chosen{background:#dcf2ea;color:#005e52;font-weight:60
 .muted{color:#537471}.subtitle{margin:3px 0 10px}.sidenote{margin-left:auto}.mono{font-family:Consolas,monospace;overflow-wrap:anywhere}details{margin-top:10px}summary{cursor:pointer;font-weight:600}#cases{max-height:420px}th{position:sticky;top:0}
 @media(max-width:1010px){.workspace{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}canvas{height:400px}.sidenote{margin-left:0}}
 @media(max-width:600px){main{padding:12px}.card,section{padding:10px}.card b{font-size:19px}.stats{gap:7px}.links{margin:0}canvas{height:342px}header small{display:none}h1{font-size:21px}.tools{gap:4px}td,th{padding:6px}#ranking{font-size:12px}#ranking td{padding:4px}#case{width:100%}}
+.warn{color:#8d4111;background:#fff0d8;padding:3px 6px;border-radius:4px}.ok{color:#056459}
+#targets td:first-child{font-weight:600}#orders td{font-family:Consolas,monospace;text-align:center}#orders th{text-align:center}#orders th:first-child,#orders td:first-child{text-align:left}
+.signal{display:grid;grid-template-columns:7em minmax(64px,1fr) 9em;gap:10px;align-items:center;margin:6px 0}.signal b{text-align:right}.signal span{background:#edf2f2;border-radius:4px;overflow:hidden}.signal i{display:block;height:9px;background:#147665}.signal i.noise{background:#ce802a}#signals{margin:12px 0;max-width:810px;font-size:13px}
 </style>
 <header><div><i>◈</i><strong>KelvinScope</strong>　取样点优化 <small id="meta"></small></div></header>
 <main id="app">
@@ -34,11 +37,23 @@ tr.pick{cursor:pointer}tr.chosen{background:#dcf2ea;color:#005e52;font-weight:60
 <p class="hint" id="hint"></p>
 </section>
 <section><div class="line"><h2 id="action"></h2><small class="sidenote" id="num"></small></div>
-<div class="scroll" id="ranking"></div><p class="hint">排序综合所有接触假设与工况，数值可能高于上方当前接触组。点击行放大引出点。</p>
+<div class="tools" id="shortlist" aria-label="按排名切换候选"></div>
+<p id="certainty"></p><div id="signals"></div><p class="hint" id="margin"></p>
 <div id="coords"></div><div id="why" class="note"></div></section>
 </div>
+<section>
+<div class="line"><h2>候选明细</h2><a href="candidates.csv" class="sidenote">候选 CSV</a></div>
+<div class="scroll" id="ranking"></div><p class="hint">排序综合所有接触假设与工况，数值可能高于上方当前接触组。点击行放大引出点。网格波动是末两档读数变化估计，不能作为连续解的误差上界。</p>
+</section>
+<section>
+<div class="line"><h2>末两档网格稳定性</h2><a href="grid_stability.csv" class="sidenote">稳定性 CSV</a></div>
+<div class="scroll" id="targets"></div>
+<p class="hint">Δ 为同一位置在末两档间的绝对变化，取各接触组最大值。取样电位差还对工况取最大值。交叉项只比较本通道的非对角列。</p>
+<div class="scroll" id="orders"></div><p id="rankNote"></p>
+<p class="hint">Top-5 使用同一批满足间距的点对，按原始分数排序。ID 为正端序号 × 负端总数 + 负端序号。推荐表另经收益筛选和去重。</p>
+</section>
 <section><div class="line"><h2>工况读数</h2><span id="gain" class="sidenote"></span></div><p id="explain" class="muted"></p><div class="scroll" id="cases"></div></section>
-<section><h2>接触范围、位置偏移与网格复核</h2><div class="scroll" id="sensitivity"></div><p id="certainty"></p><div class="scroll" id="grid"></div><div id="method"></div></section>
+<section><h2>接触范围、位置偏移与网格复核</h2><div class="scroll" id="sensitivity"></div><div class="scroll" id="grid"></div><div id="method"></div></section>
 <section><h2>搜索条件与复算边界</h2><div id="facts"></div><p id="scope" class="note"></p><details><summary>模型参数与来源</summary><div id="params"></div></details></section>
 </main>
 <script type="application/json" id="data">DATA_BLOCK</script>
@@ -60,6 +75,24 @@ set('channels',names.map(n=>'<button>'+esc(n)+'</button>').join(''));
 const tag=(a,b,c,ok=false)=>'<div class="card '+(ok?'accent':'')+'"><small>'+a+'</small><b>'+b+'</b><small>'+c+'</small></div>';
 const signNum=v=>(v>0?'+':'')+fmt(v);
 function selectLayer(){const ls=new Set(C.sides.map((s,i)=>Q?.[sides[i]].layer??s.terminal.layer));$('layer').value=ls.size===1?layers.indexOf([...ls][0]):0}
+const precise=v=>Number.isFinite(v)?Number(v.toPrecision(6)).toString():'—';
+const badge=q=>'<span class="'+(q.reliability_status==='reliable'?'ok':'warn')+'">'+esc(q.reliability_label)+'</span>';
+function stability(){
+ const S=C.grid_stability, levels=S.groups[gi];
+ const bar=(title,v,style='')=>'<div class="signal">'+title+'<span><i class="'+style+'" style="width:'+100*Math.abs(v)/Math.max(Math.abs(Q.improvement_ma),Q.mesh_ma,Number.MIN_VALUE)+'%"></i></span><b>'+precise(v)+' mA</b></div>';
+ set('signals',Q?bar(Q.improvement_ma<0?'误差增加':'预测改善',Math.abs(Q.improvement_ma),Q.improvement_ma<0?'noise':'')+bar('网格波动',Q.mesh_ma,'noise'):'');
+ const change=(name,t)=>[name,precise(t.sampling_potential_delta_v*1e6),precise(t.response_diagonal_max_delta_a_per_a),precise(t.response_coupling_max_delta_ma_per_a),precise(t.worst_case_error_delta_ma)];
+ const rows=[change('基准',S.target_changes.baseline)];
+ if(S.target_changes.best)rows.push(change('首选 ID '+S.pair_id,S.target_changes.best));
+ set('targets',tab(['目标','Δ取样 µV','Δ对角 A/A','Δ交叉 mA/A','Δ最坏误差 mA'],rows));
+ const order=(title,level,ids)=>[title+' · '+level.step_mm+' mm · '+(level.adaptive_vertices?'局部加密 ':'')+level.vertices+' 顶点',
+   ...ids.map((id,i)=>id===S.coarse_top_k[i]?id:'<span class="warn">'+id+'</span>')];
+ set('orders',S.fine_top_k.length?tab(['当前接触组网格',...S.fine_top_k.map((_,i)=>'第 '+(i+1)+' 名 ID')],[
+   order('粗档',levels.coarse,S.coarse_top_k),order('细档',levels.fine,S.fine_top_k)]):'');
+ $('rankNote').textContent=S.fine_top_k.length?'首名'+(S.top1_changed?'变化':'不变')+' · 前列顺序'+(S.order_changed?'变化':'不变')+' · '+S.label:S.label;
+ set('certainty',Q?'点对 ID '+Q.pair_id+'　'+badge(Q):S.label);
+ $('margin').textContent=Q?'接触/偏移余量 '+precise(Q.margin_ma)+' mA　·　波动 / 收益 '+precise(Q.grid_to_improvement_ratio)+'　·　偏移 ±'+O.offset_mm+' mm':'';
+}
 function update(){
  C=D.channels[ci]; Q=C.top[rank];B=C.baseline[gi];M=Q?Q.metrics[gi]:B;K=D.settings.cases_a[ki];
  const b=B.cases[ki],r=M.cases[ki],chan=C.ports,pp=C.sides.map(s=>s.terminal),target=Q?(C.recommended?'方案 '+(rank+1):'仅供比较'):'保留原位置';
@@ -70,20 +103,21 @@ function update(){
  set('stats',tag('原读数 · A',fmt(b.indicated_a,6),'实际 '+fmt(b.actual_a,3)+' A')+tag(target+' · 预测 A',fmt(r.indicated_a,6),'有符号误差 '+signNum(r.error_ma)+' mA')+tag('最坏绝对误差 · mA',fmt(M.worst_ma,2),'原 '+fmt(B.worst_ma,2)+' · '+esc(O.case_labels[M.worst_case-1]))+tag('最坏误差降幅 · mA（负值为增大）',fmt(M.improvement_ma,2),M.improvement_pct==null?'基准近零或无方案':fmt(M.improvement_pct,2)+'% · 当前接触假设',Q?.reliable));
  $('action').textContent=C.action+(C.recommended?' · Top '+C.top.length:'');
  $('num').textContent=C.pairs+' 对 · '+C.reliable_pairs+' 对通过';
- set('ranking',Q?tab(['点对','最坏 mA','降幅 %（负值为增大）','移动 mm','偏移后 mA'],C.top.map((q,i)=>['<button>#'+(i+1)+'</button>',fmt(q.robust_ma,2),fmt(q.improvement_pct,2),fmt(q.total_move_mm,2),fmt(q.offset_ma,2)]),rank,'pair'):'无可比较的点对');
- $('ranking').querySelectorAll('tr.pick').forEach(el=>el.onclick=()=>{rank=+el.dataset.i;update();selectLayer();fit('focus')});
+ set('ranking',Q?tab(['点对','可靠性状态','预测改善 mA','网格波动 mA','接触/偏移余量 mA','最坏 mA','降幅 %','移动 mm','偏移后 mA'],C.top.map((q,i)=>['<button>#'+(i+1)+' · ID '+q.pair_id+'</button>',badge(q),precise(q.improvement_ma),precise(q.mesh_ma),precise(q.margin_ma),precise(q.robust_ma),fmt(q.improvement_pct,2),fmt(q.total_move_mm,2),fmt(q.offset_ma,2)]),rank,'pair'):'无可比较的点对');
+ set('shortlist',C.top.map((q,i)=>'<button data-i="'+i+'" aria-pressed="'+(i===rank)+'" class="'+(i===rank?'active':'')+'" title="点对 ID '+q.pair_id+'">#'+(i+1)+'</button>').join(''));
+ document.querySelectorAll('#shortlist button,#ranking tr.pick').forEach(el=>el.onclick=()=>{rank=+el.dataset.i;update();selectLayer();fit('focus')});
  set('coords','<h2>'+target+' · 板坐标 mm</h2>'+C.sides.map((s,i)=>{
  let p=Q?.[sides[i]],a=s.original,t=s.terminal;
  return '<div class="pos"><span class="sign">'+symbol[i]+'</span><div><strong>'+pin(t)+' · '+esc(t.net)+'　L'+(p?.layer??a.layer)+'</strong><span class="mono">'+xy(p?.xy_mm??a.xy_mm)+'</span>　'+esc(p?.kind??a.kind)+'<br><small>原 L'+a.layer+' ('+xy(a.xy_mm)+') · 移动 '+fmt(p?.move_mm??0)+' mm</small>'+(p?.escape_mm?'<br><small>试引至 ('+xy(p.escape_mm)+') · 仅示意</small>':'')+'</div></div>'
  }).join(''));
- $('why').textContent=C.reason+(C.rank_uncertain?' 相邻方案差异在网格波动以内，名次暂时无法可靠区分。':'');
+ $('why').textContent=C.reason+(C.rank_uncertain?' 末两档前列顺序变化或候选误差差距未超过波动，名次待复核。':'');
+ stability();
  const terms=t=>'增益偏差 '+fmt(t.gain_error_pct,4)+'%'+t.coupling_ma_per_a.map((x,i)=>x==null?'':'　'+names[i]+' → '+C.channel+' '+fmt(x,4)+' mA/A').join('');
  $('gain').textContent=terms(B)+'　→　'+terms(M);
  $('explain').textContent='当前工况两侧附加误差（mA）　IN+ '+signNum(b.extra_plus_ma)+' → '+signNum(r.extra_plus_ma)+'　　 IN− '+signNum(b.extra_minus_ma)+' → '+signNum(r.extra_minus_ma)+'。零输入仅列绝对量。';
  set('cases',tab(['工况','实际 A','理想 mV','预测 mV','原读数 A','预测 A','原偏差 mA','预测偏差 mA','预测相对 %'],M.cases.map((v,i)=>[esc(O.case_labels[i]),fmt(v.actual_a),fmt(v.ideal_raw_v*1000,5),fmt(v.measured_v*1000,5),fmt(B.cases[i].indicated_a,6),fmt(v.indicated_a,6),fmt(B.cases[i].error_ma),fmt(v.error_ma),fmt(v.relative_error_pct,4)]),ki,'case'));
  $('cases').querySelectorAll('tr.pick').forEach(el=>el.onclick=()=>{$('case').value=el.dataset.i;$('case').onchange()});
  set('sensitivity',Q?tab(['接触假设 · 最坏 mA','原始','只移正端','只移负端','双端','沿边或坐标偏移后','该假设最低','降幅 %（负值为增大）'],Q.metrics.map((v,i)=>[esc(D.groups[i].label),fmt(C.baseline[i].worst_ma),fmt(v.move_plus_only_ma),fmt(v.move_minus_only_ma),fmt(v.worst_ma),fmt(v.offset_worst_ma),fmt(C.contact_best[i].metrics[i].worst_ma),fmt(v.improvement_pct,2)]),gi):'空候选区，仅保留原位置。');
- $('certainty').textContent=Q?'±'+O.offset_mm+' mm 位置偏移。全组末两档波动估计 '+fmt(Q.mesh_ma)+' mA，偏移后最小余量 '+fmt(Q.margin_ma)+' mA。'+(Q.reliable?'通过当前数值检查，实物参数待核实。':'仅列候选，不建议移动。'):'无推荐。';
  set('grid',tab(['接触组','背景步长 mm','顶点','节点','单元','相邻变化 %','跨三档变化 %','最大 KCL 残差','功率相对差','组合差 A'],D.groups.flatMap(g=>g.levels.map(v=>[esc(g.label),v.step_mm,(v.adaptive_vertices?'局部加密 ':'')+v.vertices,v.nodes,v.cells,fmt(v.relative_change==null?null:100*v.relative_change),fmt(v.span_change==null?null:100*v.span_change),v.max_kcl_per_a.toExponential(2),v.power_relative_error.toExponential(2),v.max_difference_a.toExponential(2)]))));
  set('method',C.sides.map((s,i)=>'<p>IN'+symbol[i]+'　'+esc(s.original.kind)+' · '+s.consistency.map(a=>esc(a.name)+'相对面积均值最大差 '+fmt(a.max_point_vs_area_ma?.[gi],5)+' mA').join('　')+'</p>').join(''));
  $('scope').textContent=D.scope;

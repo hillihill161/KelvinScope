@@ -20,6 +20,41 @@ def tables(data, folder):
     pairs = io.StringIO(newline="")
     rows = io.StringIO(newline="")
     points = io.StringIO(newline="")
+    stability = io.StringIO(newline="")
+    grid = csv.writer(stability)
+    change_fields = (
+        "sampling_potential_delta_v",
+        "response_matrix_max_delta_a_per_a",
+        "response_diagonal_max_delta_a_per_a",
+        "response_coupling_max_delta_ma_per_a",
+        "worst_case_error_delta_ma",
+    )
+    summary_fields = (
+        "pair_id",
+        "status",
+        "label",
+        "predicted_improvement_a",
+        "grid_fluctuation_a",
+        "grid_to_improvement_ratio",
+        "margin_ma",
+        "top1_changed",
+        "order_changed",
+        "rank_uncertain",
+    )
+    grid.writerow(
+        [
+            "channel",
+            *summary_fields,
+            "coarse_top_k",
+            "fine_top_k",
+            *[
+                f"{target}_{k}"
+                for target in ("baseline", "best")
+                for k in change_fields
+            ],
+            "groups",
+        ]
+    )
     p = csv.writer(pairs)
     r = csv.writer(rows)
     w = csv.writer(points)
@@ -28,9 +63,16 @@ def tables(data, folder):
             "channel",
             "rank",
             "reliable",
+            "pair_id",
+            "reliability_status",
+            "reliability_label",
             "robust_ma",
             "improvement_ma",
             "improvement_pct",
+            "predicted_improvement_a",
+            "grid_fluctuation_a",
+            "margin_ma",
+            "grid_to_improvement_ratio",
             "mesh_ma",
             "offset_ma",
             "total_move_mm",
@@ -93,6 +135,21 @@ def tables(data, folder):
 
     for c in data.get("channels", []):
         name = c["channel"]
+        summary = c["grid_stability"]
+        grid.writerow(
+            [
+                name,
+                *[summary[k] for k in summary_fields],
+                serialize(summary["coarse_top_k"]),
+                serialize(summary["fine_top_k"]),
+                *[
+                    (summary["target_changes"][target] or {}).get(k)
+                    for target in ("baseline", "best")
+                    for k in change_fields
+                ],
+                serialize(summary["groups"]),
+            ]
+        )
         for k, s in enumerate(c["sides"]):
             for i, q in enumerate(s["points"]):
                 w.writerow([name, SIDES[k], i, q["best_pair_ma"], *fields(q)])
@@ -102,9 +159,16 @@ def tables(data, folder):
                     name,
                     i,
                     q["reliable"],
+                    q["pair_id"],
+                    q["reliability_status"],
+                    q["reliability_label"],
                     q["robust_ma"],
                     q["improvement_ma"],
                     q["improvement_pct"],
+                    q.get("predicted_improvement_a"),
+                    q.get("grid_fluctuation_a"),
+                    q.get("margin_ma"),
+                    q.get("grid_to_improvement_ratio"),
                     q["mesh_ma"],
                     q["offset_ma"],
                     q["total_move_mm"],
@@ -127,7 +191,12 @@ def tables(data, folder):
                             *[case[k] for k in cols],
                         ]
                     )
-    for file, buf in (("candidates", pairs), ("comparison", rows), ("points", points)):
+    for file, buf in (
+        ("grid_stability", stability),
+        ("candidates", pairs),
+        ("comparison", rows),
+        ("points", points),
+    ):
         _write(folder / (file + ".csv"), "\ufeff" + buf.getvalue())
 
 
@@ -170,6 +239,8 @@ def export_optimization(data, folder):
                 "ports": c["ports"],
                 "action": c["action"],
                 "reason": c["reason"],
+                "grid_stability": c.get("grid_stability"),
+                "reliability_status": c.get("grid_stability", {}).get("status"),
                 "original": [s["original"] for s in c["sides"]],
                 "terminals": [s["terminal"] for s in c["sides"]],
                 "baseline": c["baseline"],
@@ -213,9 +284,7 @@ def export_optimization(data, folder):
     _write(folder / "optimization.json", raw)
     _write(folder / "source-summary.json", serialize(data.get("source_summary", {})))
     page = html.replace("DATA_BLOCK", raw.replace("<", "\\u003c"))
-    page = page.replace(
-        "</body>", source_html(data.get("source_summary")) + "</body>"
-    )
+    page = page.replace("</body>", source_html(data.get("source_summary")) + "</body>")
     page = (
         page.replace("</html>", source_html(data.get("source_summary")) + "</html>")
         if "</body>" not in page
@@ -233,7 +302,9 @@ def command(path, config, output, *, pour_proof=None, source_state=None):
         raise ValueError("请指定新的优化目录，已有结果保持不变")
     cfg = loads(config.read_text("utf-8-sig"))
     try:
-        data = optimize_project(entry, cfg, pour_proof=pour_proof, source_state=source_state)
+        data = optimize_project(
+            entry, cfg, pour_proof=pour_proof, source_state=source_state
+        )
     except (DCError, GEOSException, ArithmeticError) as e:
         error = (
             e.detail
@@ -248,7 +319,9 @@ def command(path, config, output, *, pour_proof=None, source_state=None):
             "error": error,
             "input": error.get("input"),
         }
-        data["source_summary"] = build_source_summary(config=cfg, state=source_state, result=data)
+        data["source_summary"] = build_source_summary(
+            config=cfg, state=source_state, result=data
+        )
         print(str(e), file=sys.stderr)
         export_optimization(data, output)
         return (

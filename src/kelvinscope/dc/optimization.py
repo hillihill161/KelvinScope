@@ -223,6 +223,47 @@ def improvement(before, after):
     }
 
 
+TOP_K = 5
+STATUS_LABELS = {
+    "reliable": "收益可区分",
+    "rank_uncertain": "收益可区分，名次待复核",
+    "indistinguishable_from_grid_noise": "当前网格无法可靠区分",
+    "insufficient_margin": "接触、偏移或最低收益未通过",
+    "no_candidate": "无可比较点对",
+}
+
+
+def compare_candidate_orders(coarse_ids, fine_ids):
+    """同一可行集去重、收益筛选前的展平 ID，与 pair_order 一致。"""
+    coarse = [int(k) for k in coarse_ids[:TOP_K]]
+    fine = [int(k) for k in fine_ids[:TOP_K]]
+    return {
+        "top_k": TOP_K,
+        "coarse_top_k": coarse,
+        "fine_top_k": fine,
+        "top1_changed": coarse[:1] != fine[:1],
+        "order_changed": coarse != fine,
+    }
+
+
+def candidate_stability(improvement_ma, mesh_ma, margin_ma, rank_uncertain=False):
+    gain, noise = improvement_ma / 1000, mesh_ma / 1000
+    if gain <= noise:
+        status = "indistinguishable_from_grid_noise"
+    elif margin_ma <= 0:
+        status = "insufficient_margin"
+    else:
+        status = "rank_uncertain" if rank_uncertain else "reliable"
+    return {
+        "predicted_improvement_a": gain,
+        "grid_fluctuation_a": noise,
+        "grid_to_improvement_ratio": noise / gain if gain > 0 else None,
+        "reliable": status in {"reliable", "rank_uncertain"},
+        "reliability_status": status,
+        "reliability_label": STATUS_LABELS[status],
+    }
+
+
 def evaluate(c, row, currents, p, n, ends):
     """单位列按端点位置组合，输出可直接与原求解对照的工程量。"""
     factor = c["direction"] * c["polarity"] / c["ohm"]
@@ -382,7 +423,7 @@ def rank(plus, minus, row, scale, currents, o):
         "ids": ids,
         "scores": scores,
         "best": [order(q)[:1] for q in scores],
-        "coarse": order(stats["coarse"])[:1],
+        "coarse": order(stats["coarse"])[:TOP_K].copy(),
         "size": size,
         "conflicts": len(x),
     }
@@ -417,6 +458,82 @@ def diverse(ids, sides, o, limit):
     return selected
 
 
+def _grid_target_change(coarse, fine, row):
+    # 一次取样只改变矩阵的一行，必须按读数通道拆分对角与交叉项。
+    delta = [
+        abs(a - b) for a, b in zip(coarse["response"], fine["response"], strict=True)
+    ]
+    return {
+        "sampling_potential_delta_v": max(
+            abs(a["measured_v"] - b["measured_v"])
+            for a, b in zip(coarse["cases"], fine["cases"], strict=True)
+        ),
+        "response_matrix_max_delta_a_per_a": max(delta),
+        "response_diagonal_max_delta_a_per_a": delta[row],
+        "response_coupling_max_delta_ma_per_a": 1000
+        * max((v for j, v in enumerate(delta) if j != row), default=0.0),
+        "worst_case_error_delta_ma": abs(coarse["worst_ma"] - fine["worst_ma"]),
+    }
+
+
+def grid_stability_summary(
+    runs, row, baseline, ranking, candidate=None, coarse_best=None, rank_uncertain=False
+):
+    """同一位置在实际末两档的读数。先逐接触组比较，再按指标取最大变化。"""
+
+    def snapshot(metric):
+        return {
+            "measured_v": [x["measured_v"] for x in metric["cases"]],
+            "response": metric["response"],
+            "worst_ma": metric["worst_ma"],
+            "worst_case": metric["worst_case"],
+        }
+
+    targets = {"baseline": baseline}
+    if candidate:
+        targets["best"] = (coarse_best, candidate["metrics"])
+    changes = {}
+    groups = []
+    for g, run in enumerate(runs):
+        levels = []
+        for k, level in enumerate(run["levels"][-2:]):
+            levels.append(
+                {
+                    "index": len(run["levels"]) - 1 + k,
+                    "step_mm": level["step_mm"],
+                    "vertices": level["vertices"],
+                    "adaptive_vertices": level.get("adaptive_vertices"),
+                    **{key: snapshot(pair[k][g]) for key, pair in targets.items()},
+                }
+            )
+        groups.append({"contact": run["label"], "coarse": levels[0], "fine": levels[1]})
+    for key, (coarse, fine) in targets.items():
+        deltas = [
+            _grid_target_change(a, b, row) for a, b in zip(coarse, fine, strict=True)
+        ]
+        changes[key] = {field: max(d[field] for d in deltas) for field in deltas[0]}
+    changes.setdefault("best", None)
+    status = candidate["reliability_status"] if candidate else "no_candidate"
+    return {
+        **ranking,
+        "rank_uncertain": rank_uncertain,
+        "status": status,
+        "label": STATUS_LABELS[status],
+        "groups": groups,
+        "target_changes": changes,
+        **{
+            key: candidate[key] if candidate else None
+            for key in (
+                "pair_id",
+                "predicted_improvement_a",
+                "grid_fluctuation_a",
+                "grid_to_improvement_ratio",
+                "margin_ma",
+            )
+        },
+    }
+
+
 def optimize_channel(board, models, runs, fields, row, currents, o):
     c = models[0].channels[row]
     scale = c["direction"] * c["polarity"] / c["ohm"]
@@ -428,7 +545,15 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
             c, row, currents, left, right, [s.terminal[group, -1] for s in sides]
         )
 
+    def read_coarse(group, left, right):
+        return evaluate(
+            c, row, currents, left, right, [s.terminal[group, 0] for s in sides]
+        )
+
     base = [read(j, p.original[j, -1], n.original[j, -1]) for j in range(len(runs))]
+    base_coarse = [
+        read_coarse(j, p.original[j, 0], n.original[j, 0]) for j in range(len(runs))
+    ]
     for g, run in enumerate(runs):
         direct = run["levels"][-1]["cases"]
         for recorded, test in zip(direct, base[g]["cases"], strict=True):
@@ -460,16 +585,27 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
         "conflicts": search["conflicts"] if search else 0,
         "sides": [s.describe(currents, scale) for s in sides],
         "reliable_pairs": 0,
+        "rank_uncertain": False,
     }
+    ranking = (
+        compare_candidate_orders(search["coarse"], search["ids"])
+        if search
+        else compare_candidate_orders([], [])
+    )
     for s in sides:
         for i, point in enumerate(s.points):
             point["unit_v"] = to_list(s.voltages[i][:, -1, 0])
             point["best_pair_ma"] = None
     if not search or not len(search["ids"]):
+        result["grid_stability"] = grid_stability_summary(
+            runs, row, (base_coarse, base), ranking
+        )
         return result
     ids = search["ids"]
     stats = search["stats"]
-    reliable = ids[stats["margin"][ids] > 0]
+    # 保持逐组偏移后余量门槛，同时要求跨组最坏收益也严格大于最大波动。
+    eligible = (stats["margin"] > 0) & (baseline - stats["robust"] > stats["mesh"])
+    reliable = ids[eligible[ids]]
     result["reliable_pairs"] = len(reliable)
     candidate_started = begin("candidate_serialization")
     result["pair_order"] = to_list(ids)
@@ -480,7 +616,7 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
         for point, q in zip(s.points, score):
             point["best_pair_ma"] = float(q) if np.isfinite(q) else None
 
-    def details(i, j, full=True):
+    def details(i, j, full=True, coarse_out=None):
         ix = i * len(n.points) + j
         vals = []
         for g in range(len(runs)):
@@ -488,14 +624,8 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
             right = n.voltages[j][g]
             v = read(g, left[-1, 0], right[-1, 0])
             v.update(improvement(base[g]["worst_ma"], v["worst_ma"]))
-            v["coarse_ma"] = evaluate(
-                c,
-                row,
-                currents,
-                left[0, 0],
-                right[0, 0],
-                [s.terminal[g, 0] for s in sides],
-            )["worst_ma"]
+            coarse_v = read_coarse(g, left[0, 0], right[0, 0])
+            v["coarse_ma"] = coarse_v["worst_ma"]
             v["move_plus_only_ma"] = read(g, left[-1, 0], n.original[g, -1])["worst_ma"]
             v["move_minus_only_ma"] = read(g, p.original[g, -1], right[-1, 0])[
                 "worst_ma"
@@ -509,9 +639,12 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
             if not full:
                 v.pop("cases")
             vals.append(v)
+            if coarse_out is not None:
+                coarse_out.append(coarse_v)
         # 统一导出值的浮点运算次序，逐点和逐工况表以同一条明细为准。
         peak = max(v["worst_ma"] for v in vals)
         return dict(
+            pair_id=ix,
             point_ids=[i, j],
             plus=p.points[i],
             minus=n.points[j],
@@ -523,7 +656,9 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
                 if key not in ("move", "robust")
             },
             total_move_mm=float(stats["move"][ix]),
-            reliable=bool(stats["margin"][ix] > 0),
+            **candidate_stability(
+                baseline - peak, float(stats["mesh"][ix]), float(stats["margin"][ix])
+            ),
             **improvement(baseline, peak),
         )
 
@@ -535,9 +670,33 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
     )
     result["raw_best"] = details(*divmod(int(ids[0]), len(n.points)), False)
     chosen = reliable if len(reliable) else ids
-    result["top"] = [details(i, j) for i, j in diverse(chosen, sides, o, o["top"])]
+    coarse_best = []
+    for i, j in diverse(chosen, sides, o, o["top"]):
+        result["top"].append(
+            details(i, j, coarse_out=None if result["top"] else coarse_best)
+        )
     best = result["top"][0]
-    if len(reliable):
+    result["rank_uncertain"] = ranking["order_changed"] or any(
+        q["robust_ma"] - best["robust_ma"] <= q["mesh_ma"] + best["mesh_ma"]
+        for q in result["top"][1:]
+    )
+    if result["rank_uncertain"]:
+        for q in result["top"]:
+            if q["reliable"]:
+                q.update(
+                    reliability_status="rank_uncertain",
+                    reliability_label=STATUS_LABELS["rank_uncertain"],
+                )
+    result["grid_stability"] = grid_stability_summary(
+        runs,
+        row,
+        (base_coarse, base),
+        ranking,
+        best,
+        coarse_best,
+        result["rank_uncertain"],
+    )
+    if len(reliable) and best["reliable"]:
         result.update(
             action="推荐试引",
             recommended=best,
@@ -552,10 +711,10 @@ def optimize_channel(board, models, runs, fields, row, currents, o):
         result["reason"] = (
             "暂时无法可靠区分。收益未在全部接触、网格与位置偏移检查中超过门槛。"
         )
-    result["rank_uncertain"] = any(
-        q["robust_ma"] - best["robust_ma"] <= q["mesh_ma"] + best["mesh_ma"]
-        for q in result["top"][1:]
-    )
+    if best["reliability_status"] == "indistinguishable_from_grid_noise":
+        result["reason"] = (
+            "当前网格无法可靠区分。预测改善未超过网格波动，候选仅供比较。"
+        )
     return result
 
 
@@ -695,6 +854,8 @@ def optimize_project(path, config, *, pour_proof=None, source_state=None):
     result.update(
         input=provenance,
         seconds=perf_counter() - start,
-        source_summary=build_source_summary(board, config, state=source_state, result=result),
+        source_summary=build_source_summary(
+            board, config, state=source_state, result=result
+        ),
     )
     return result
