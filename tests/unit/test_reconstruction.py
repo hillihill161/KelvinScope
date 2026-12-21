@@ -11,7 +11,14 @@ from kelvinscope.api import analyze
 from kelvinscope.board import Builder
 from kelvinscope.geometry import MIL, Pose, rings, solid_fill
 from kelvinscope.parser import read_project, read_stream
-from kelvinscope.proof import METHOD, digest, proof_path, source_fills
+from kelvinscope.proof import (
+    EDA_VERSION,
+    METHOD,
+    digest,
+    proof_path,
+    proof_times,
+    source_fills,
+)
 from tools.verify_pours import check_endpoints, verify_records
 
 
@@ -256,15 +263,22 @@ def project_rows(*, inside=4, ticket=5, **extra):
 def reference(entry):
     pr, docs = read_project(entry)
     f = source_fills(docs["PCB", "p"])
+    issued, expires = proof_times()
     proof = {
         "method": METHOD,
         "input_sha256": digest(pr["files"]),
         "pcb": "p",
+        "project_uuid": "project-fixture",
         "edit_version": "4.1.126",
+        "eda_version": EDA_VERSION,
+        "client": EDA_VERSION,
+        "created_at_utc": issued,
+        "expires_at_utc": expires,
         "stack": [1, 2],
         "units": {"edge": 1},
         "rebuilt_sha256": digest(f),
         "saved_sha256": digest(f),
+        "saved": True,
         "reopened": True,
         "drc": True,
         "endpoints": 2,
@@ -324,6 +338,10 @@ def test_proof_is_bound_to_all_inputs(factory, monkeypatch, tmp_path):
         "contacts",
         "endpoints",
         "drills",
+        "save",
+        "expired",
+        "client",
+        "eda-version",
         "invalid",
         "isValid",
     ],
@@ -337,6 +355,8 @@ def test_bad_proof_or_outside(factory, tmp_path, fault):
         proof["input_sha256"] = digest(read_project(entry)[0]["files"])
     if fault in ("drc", "reopened"):
         proof[fault] = False
+    if fault == "save":
+        proof["saved"] = False
     if fault == "unit":
         proof["units"]["edge"] = 3
     if fault == "layer":
@@ -351,6 +371,13 @@ def test_bad_proof_or_outside(factory, tmp_path, fault):
         proof["layers"]["1"]["endpoint_contacts"] = 1
     if fault == "drills":
         proof["drills"]["xor_ratio"] = 0.001
+    if fault == "expired":
+        proof["created_at_utc"] = "2020-01-01T00:00:00Z"
+        proof["expires_at_utc"] = "2020-04-01T00:00:00Z"
+    if fault == "client":
+        proof["client"] = "4.1.128.unknown"
+    if fault == "eda-version":
+        proof["eda_version"] = "4.1.128.unknown"
     proof["checksum"] = digest(proof)
     if fault == "checksum":
         proof["layers"]["1"]["metal"]["xor_ratio"] = 1e-6

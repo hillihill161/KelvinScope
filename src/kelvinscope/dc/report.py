@@ -140,6 +140,7 @@ def export_dc(result: dict, folder: str | Path):
                 rows.writerow(row)
         _write(file, detail.getvalue())
     _write(folder / "dc.json", data)
+    _write(folder / "source-summary.json", serialize(result.get("source_summary", {})))
     _write(folder / "convergence.csv", table.getvalue())
     page = template.replace("DC_DATA", data.replace("<", "\\u003c"))
     source_block = source_html(result.get("source_summary"))
@@ -148,12 +149,12 @@ def export_dc(result: dict, folder: str | Path):
     _write(folder / "dc.html", page)
 
 
-def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
+def command(path: Path, config: Path, output: Path, *, pour_proof=None, source_state=None) -> int:
     if path.exists():
         check_output(project_entry(path), output)
     if config.resolve() in {
         (output / n).resolve()
-        for n in ("dc.html", "dc.json", "convergence.csv", "layers.csv", "barrels.csv")
+        for n in ("dc.html", "dc.json", "convergence.csv", "layers.csv", "barrels.csv", "source-summary.json")
     }:
         raise ValueError("不能覆盖工况配置")
     settings = None
@@ -162,7 +163,7 @@ def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
         raw = config.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         settings = loads(raw.decode("utf-8-sig"))
-        result = solve_project(path, settings, pour_proof=pour_proof)
+        result = solve_project(path, settings, pour_proof=pour_proof, source_state=source_state)
         rc = int(result["status"] == "review")
     except (DCError, ValueError, OSError, GEOSException) as exc:
         err = (
@@ -192,7 +193,7 @@ def command(path: Path, config: Path, output: Path, *, pour_proof=None) -> int:
     result["config_sha256"] = digest
     if "source_summary" not in result:
         result["source_summary"] = build_source_summary(
-            config=settings or {}, result=result
+            config=settings or {}, state=source_state, result=result
         )
     export_dc(result, output)
     if "order" in result:

@@ -59,6 +59,7 @@ def test_counterfactual_open_does_not_supply_copper(
     row = opened(b)
     assert row["status"] == "NEEDS_REVIEW" and "衍生 OPEN" in row["evidence"]
     assert "真实物理断路" not in row["evidence"] and "edge" in row["evidence"]
+    assert "隔离副本" in row["action"] and "制造层复验" in row["action"]
     assert b["blocked"] and not b["pour_checks"][0]["accepted"]
     assert all(p["type"] != "POURED" for p in b["primitives"])
     assert b["diagnostics"] == before["diagnostics"] and b["nets"] == before["nets"]
@@ -203,3 +204,28 @@ def test_confirmed_case_and_stage_precedence():
     del b["stages"]
     b["blocked"] = True
     assert summary() == "已阻断"
+
+
+def test_controlled_ks_layers_distinguishes_unfilled_from_physical_open():
+    entry = EXAMPLES / "fem/KS-Layers"
+    rows = {}
+    for name in ("K03-unfilled", "K03-open"):
+        data = analyze(entry, pcb=name, review_connectivity=True)
+        board = data["pcbs"][0]
+        board["input_sha256"] = digest(data["project"]["files"])
+        rows[name] = next(
+            row for row in summarize(board)["items"] if row["subject"].startswith("OPEN ·")
+        )
+    assert rows["K03-unfilled"]["status"] == "NEEDS_REVIEW"
+    assert "真实物理断路" not in rows["K03-unfilled"]["evidence"]
+    assert rows["K03-open"]["status"] == "BLOCKED"
+    assert "真实物理断路" in rows["K03-open"]["evidence"]
+    assert "缺口定位" in rows["K03-open"]["action"]
+    unfilled = analyze(entry, pcb="K03-unfilled", review_connectivity=True)
+    unfilled["pcbs"][0]["input_sha256"] = digest(unfilled["project"]["files"])
+    credential = next(
+        row
+        for row in summarize(unfilled["pcbs"][0])["items"]
+        if row["subject"].startswith("缺失铜面 ·")
+    )
+    assert "隔离副本" in credential["action"] and "制造层复验" in credential["action"]

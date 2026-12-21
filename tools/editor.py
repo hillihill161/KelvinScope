@@ -14,14 +14,16 @@ from tools.paths import private_root
 out = private_root() / "KelvinScope/outputs/evidence"
 
 
-def cli(*args):
+def cli(*args, raw=False):
     r = subprocess.run(
         ["lceda-pro.exe", *args], capture_output=True, timeout=150, check=False
     )
     data = json.loads(r.stdout)
     if r.returncode or not data.get("ok"):
+        if raw:
+            return data
         raise RuntimeError(data)
-    return data["value"]
+    return data if raw else data["value"]
 
 
 def save(name, obj):

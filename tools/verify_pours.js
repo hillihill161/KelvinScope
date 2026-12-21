@@ -24,11 +24,13 @@ const read = ps => ps.map(o => ({
     }))
 }));
 const current = read(await eda.pcb_PrimitivePoured.getAll());
+if (rebuild === "inspect") return {project: {uuid: p.uuid, name: p.name}, board, reloaded: current};
 if (rebuild) {
     const rebuilt = read(await eda.pcb_PrimitivePour.rebuildAllCopperRegions());
-    if (!rebuilt.length) throw Error("no rebuilt regions");
-    if (!await eda.pcb_Document.save()) throw Error("save failed");
-    return {board, before: current, rebuilt};
+    if (!rebuilt.length) return {project: {uuid: p.uuid, name: p.name}, board, before: current, rebuilt, save: null};
+    const save = await eda.pcb_Document.save();
+    if (save !== true) throw Error("save failed");
+    return {project: {uuid: p.uuid, name: p.name}, board, before: current, rebuilt, save};
 }
 const drc = await eda.pcb_Drc.check(true, false, false);
 const file = await eda.pcb_ManufactureData.getGerberFile(undefined, false, 'mm');
@@ -39,4 +41,4 @@ const b64 = await new Promise((resolve, reject) => {
     r.onerror = reject;
     r.readAsDataURL(file);
 });
-return {board, reloaded: current, drc, b64};
+return {project: {uuid: p.uuid, name: p.name}, board, reloaded: current, drc, gerberBytes: file.size, b64};

@@ -358,6 +358,92 @@ def test_save_reopen_history_and_input_change(window, tmp_path):
     assert not w.results and "结果待复核" in w.status.text()
     assert w.readiness["status"] == "需确认"
     assert sha(archive) == digest
+    w.start("save", target=archive)
+    done(w, True)
+    assert "另存" in w.last_error and sha(archive) == digest
+
+
+def test_sources_readable_and_consistent(window, tmp_path):
+    from kelvinscope.dc import solve_project
+
+    w = window
+    run_demo(w, "bar")
+    rows = w.readiness["items"]
+    row = next(i for i, r in enumerate(rows) if r["subject"] == "铜厚")
+    assert w.preparation.item(row, 0).text() == "模型假设"
+    assert w.preparation.item(row, 2).text() == "35 µm"
+    for i, r in enumerate(rows):
+        if "source_item" in r:
+            assert w.preparation.rowHeight(i) < 48
+            assert not set("{}[]") & set(r["evidence"])
+    w.locate_preparation(row, 0)
+    details = w.properties[0].toPlainText()
+    assert "原始值" in details and "转换依据" in details and "片电阻" in details
+    assert "{" not in details + w.properties[1].toPlainText()
+    target = tmp_path / "report"
+    w.start("export", target=target)
+    done(w)
+    summary = w.readiness["source_summary"]
+    assert solve_project(BAR, w.state["config"])["source_summary"] == summary
+    assert read(target / "analysis.json")["source_summary"] == summary
+    for filename in ("dc.json", "view.json"):
+        assert read(target / "solve" / filename)["source_summary"] == summary
+    assert read(target / "solve/source-summary.json") == summary
+    for filename in ("index.html", "solve/dc.html"):
+        page = (target / filename).read_text("utf8").split('class="source-summary"')[1]
+        assert "35 µm" in page and "模型假设" in page and "原始值" in page
+        assert "&quot;layer&quot;" not in page
+
+
+def test_ctrl_s_migrates_only_to_new_file(window, tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import zipfile
+
+    from PySide6.QtWidgets import QFileDialog
+
+    from kelvinscope.gui import service
+
+    w = window
+    run_demo(w, "bar")
+    original = tmp_path / "seed.kscope"
+    w.start("save", target=original)
+    done(w)
+    w.show_home()
+    old = tmp_path / "旧会话.kscope"
+    with zipfile.ZipFile(original) as src, zipfile.ZipFile(old, "x") as dst:
+        files = json.loads(src.read("sha256.json"))
+        meta = json.loads(src.read("session.json"))
+        meta["format"] = service.LEGACY_SESSION_FORMAT
+        meta["state"].pop("provenance")
+        raw = json.dumps(meta).encode()
+        files["session.json"] = hashlib.sha256(raw).hexdigest()
+        for name in files:
+            dst.writestr(name, raw if name == "session.json" else src.read(name))
+        dst.writestr("sha256.json", json.dumps(files))
+    before = sha(old)
+    w.open_path(old)
+    done(w)
+    assert "另存" in w.status.text() and w.state["migration_pending"]
+    new = tmp_path / "新会话.kscope"
+    for dest in ("", str(old), str(new)):
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_, dest=dest: (dest, ""))
+        w.save()
+        done(w)
+        assert sha(old) == before
+        if not new.exists():
+            assert w.dirty and w.state["migration_pending"]
+    assert w.session_path == str(new) and not w.dirty and not w.state.get("migration_pending")
+    assert w.save()
+    done(w)
+    with zipfile.ZipFile(new) as archive:
+        saved = json.loads(archive.read("session.json"))
+        assert saved["format"] == service.SESSION_FORMAT
+        assert saved["state"]["config"] == meta["state"]["config"]
+        for name, checksum in files.items():
+            if name != "session.json":
+                assert hashlib.sha256(archive.read(name)).hexdigest() == checksum
+    assert sha(old) == before
 
 
 def test_revision_recommendation_export_and_restore(window, tmp_path):
@@ -392,6 +478,14 @@ def test_revision_recommendation_export_and_restore(window, tmp_path):
         "optimize/recommended.json",
     ):
         assert (target / key).stat().st_size > 0
+    for kind, filename in (("solve", "dc.json"), ("optimize", "optimization.json"), ("compare", "comparison.json")):
+        run = read(target / kind / filename)
+        assert run["source_summary"] == read(target / kind / "source-summary.json")
+        assert run["source_summary"] == read(target / kind / "view.json")["source_summary"]
+    assert run["revised_source_summary"] != run["source_summary"]
+    for summary_key in ("source_summary", "revised_source_summary"):
+        items = {r["key"]: r for r in run[summary_key]["parameters"]}
+        assert items["mesh"]["value"]["steps_mm"][-1] == 0.08
     with (target / "工况.csv").open(encoding="utf-8-sig") as f:
         rows = list(csv.reader(f))
     assert (
@@ -616,6 +710,10 @@ def test_contact_switch_invalidates_field(window):
         0.1,
         0.1,
     ]
+    assert w.state["source_summary"] == w.results["solve"]["source_summary"]
+    contacts = next(r for r in w.state["source_summary"]["parameters"] if r["key"] == "contact_area")
+    assert contacts["records"][1]["value"] == [0, 0, 0.1, 0.1]
+    assert contacts["records"][1]["contact"] == "小接触"
 
 
 def test_modified_session_is_rejected(window, tmp_path):

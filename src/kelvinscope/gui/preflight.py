@@ -42,6 +42,7 @@ def check_ports(board, config, contact="主接触"):
     from shapely import GEOSException
 
     from ..dc.model import DCError
+    from ..source_display import format_source_value
 
     try:
         cfg = dict(config)
@@ -64,9 +65,16 @@ def check_ports(board, config, contact="主接触"):
         if detail.get("channel"):
             location += " · 通道 " + detail["channel"]
         cause = detail.get("cause", detail)
-        for key in ("selector", "port", "islands", "edge_mm", "id", "layer"):
+        for key, title in (
+            ("selector", "所选焊盘"),
+            ("port", "端口"),
+            ("islands", "铜岛 islands"),
+            ("edge_mm", "边界 mm"),
+            ("id", "图元"),
+            ("layer", "铜层"),
+        ):
             if key in cause:
-                location += f" · {key} {cause[key]}"
+                location += f" · {title} {format_source_value(cause[key])}"
         review = exc.code in ("MISSING", "CONFIG", "PARAMETER")
         return result(
             "NEEDS_REVIEW" if review else "BLOCKED", exc.code, detail["message"]

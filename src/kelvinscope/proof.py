@@ -2,12 +2,16 @@
 
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
 from .parser import loads, number
 
-METHOD = "kelvinscope/rebuild-cam/1"
+METHOD = "kelvinscope/rebuild-cam/2"
+LEGACY_METHOD = "kelvinscope/rebuild-cam/1"
+EDA_VERSION = "4.1.126.e878aa07"
+PROOF_TTL = timedelta(days=90)
 
 
 def digest(value):
@@ -16,6 +20,39 @@ def digest(value):
             value, sort_keys=True, allow_nan=False, separators=(",", ":")
         ).encode()
     ).hexdigest()
+
+
+def proof_times(now=None):
+    """Return UTC issue and expiry times for a newly verified proof."""
+    now = now or datetime.now(UTC)
+    issued = now.astimezone(UTC).replace(microsecond=0)
+    expires = issued + PROOF_TTL
+    return issued.isoformat().replace("+00:00", "Z"), expires.isoformat().replace(
+        "+00:00", "Z"
+    )
+
+
+def require_fresh(proof, now=None):
+    """Reject missing, malformed, future-dated, or expired credentials."""
+    try:
+        def parse_time(value):
+            if value.endswith("Z"):
+                value = value[:-1] + "+00:00"
+            return datetime.fromisoformat(value)
+
+        issued = parse_time(proof["created_at_utc"])
+        expires = parse_time(proof["expires_at_utc"])
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError("凭据缺少有效签发或失效时间") from exc
+    if issued.utcoffset() is None or expires.utcoffset() is None:
+        raise ValueError("凭据时间必须带 UTC 时区")
+    now = now or datetime.now(UTC)
+    if issued > now + timedelta(minutes=5):
+        raise ValueError("凭据签发时间在未来")
+    if expires <= now:
+        raise ValueError("同版覆铜凭据已过期")
+    if expires <= issued or expires - issued > PROOF_TTL:
+        raise ValueError("凭据有效期超过 90 天")
 
 
 def proof_path(project, uuid):
@@ -62,8 +99,22 @@ def read_proof(project, doc, stack, path=None):
     checksum = proof.pop("checksum", None)
     if checksum != digest(proof):
         raise ValueError("重铺凭据内容校验失败")
+    method = proof.get("method")
+    if method == METHOD:
+        require_fresh(proof)
+        if proof.get("eda_version") != EDA_VERSION:
+            raise ValueError("EDA 软件版本与覆铜制造层标定版本不匹配")
+        if not isinstance(proof.get("project_uuid"), str) or not proof["project_uuid"]:
+            raise ValueError("凭据未绑定编辑器工程身份")
+    elif method == LEGACY_METHOD:
+        if "created_at_utc" in proof or "expires_at_utc" in proof:
+            require_fresh(proof)
+    else:
+        raise ValueError("不支持的覆铜凭据格式")
+    if proof.get("client") != EDA_VERSION:
+        raise ValueError("EDA 软件版本与覆铜制造层标定版本不匹配")
     if (
-        proof["method"] != METHOD
+        proof["method"] not in {METHOD, LEGACY_METHOD}
         or proof["input_sha256"] != digest(project["files"])
         or proof["pcb"] != doc.id
         or proof["edit_version"] != doc.head.get("editVersion")
@@ -78,8 +129,12 @@ def read_proof(project, doc, stack, path=None):
         or proof["saved_sha256"] != digest(fills)
     ):
         raise ValueError("覆铜与重铺、落盘复核摘要不同")
-    if proof["reopened"] is not True or proof["drc"] is not True:
-        raise ValueError("未完成重开及 DRC 复验")
+    if (
+        (method == METHOD and proof.get("saved") is not True)
+        or proof["reopened"] is not True
+        or proof["drc"] is not True
+    ):
+        raise ValueError("保存、重开或 DRC 复验未通过")
     layers = proof["layers"]
     drills = proof["drills"]
     endpoints = proof["endpoints"]
@@ -121,7 +176,7 @@ def read_proof(project, doc, stack, path=None):
     ):
         raise ValueError("未对全部覆铜确定单位")
     return units, {
-        "method": METHOD,
+        "method": proof["method"],
         "sha256": sha256(raw).hexdigest(),
         "input_sha256": proof["input_sha256"],
         "layers": layers,

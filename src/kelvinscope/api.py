@@ -13,7 +13,7 @@ from .connectivity import connect, review_opens
 from .detection import detect
 from .geometry import GRID, MIL, QUAD, SAG
 from .parser import issue, read_project
-from .proof import read_proof
+from .proof import digest, read_proof
 from .provenance import build_source_summary, source_html
 
 
@@ -110,6 +110,7 @@ def analyze(
             options[keys[0]] = spec
     if pour_proof is not None and len(candidates) != 1:
         raise ValueError("显式重铺凭据需要指定唯一 PCB")
+    project_hash = digest(project["files"])
     for d in candidates:
         builder = prepare_builder(d, project, docs, sch, pour_proof)
         reference = None
@@ -161,6 +162,11 @@ def analyze(
 
             reconcile_pins(board)
         finish_board(board, project, docs, options.get(d.id, {}))
+        board["input_sha256"] = project_hash
+        board["project_info"] = {
+            "entry": project["entry"], "metadata": project.get("metadata", {}),
+            "document_version": d.head.get("version"),
+        }
         result["pcbs"].append(board)
     if len(result["pcbs"]) == 1:
         result["source_summary"] = build_source_summary(

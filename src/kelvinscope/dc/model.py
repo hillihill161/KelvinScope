@@ -44,6 +44,9 @@ def options(data, *, stacked=False, response=False):
         required.update(("layer", "thickness_um"))
     if not isinstance(data, dict):
         raise DCError("CONFIG", "需要 JSON 对象")
+    if "origins" in data and not isinstance(data["origins"], dict):
+        raise DCError("CONFIG", "origins 需要对象")
+    optional.add("origins")
     if missing := required - data.keys():
         raise DCError("MISSING", "缺少参数 " + ", ".join(sorted(missing)))
     if extra := data.keys() - required - optional:

@@ -229,6 +229,7 @@ def solve_level(m, cfg, h):
     }
     for p in patches:
         k = p.island["layer"]
+        postprocess_started = begin("field_postprocess")
         values = v[p.nodes]
         # 使用相对局部电位消除公共参考电位产生的舍入消减误差。
         dv = values[p.tri]
@@ -257,6 +258,7 @@ def solve_level(m, cfg, h):
             }
         )
         end(field_started)
+        end(postprocess_started)
     for s in barrels:
         drop = float(v[s["a"]] - v[s["b"]])
         flow = drop / s["r_ohm"]

@@ -1,4 +1,5 @@
 {
+  "origins": {"assumed": "公开合成基准 · 参考参数"},
   "pcb": "K01-bar",
   "net": "RET",
   "layer": 1,

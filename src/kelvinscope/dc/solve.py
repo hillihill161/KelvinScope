@@ -258,7 +258,7 @@ def solve_board(board: dict, settings: dict) -> dict:
     }
 
 
-def solve_project(path: str | Path, settings: dict, *, pour_proof=None) -> dict:
+def solve_project(path: str | Path, settings: dict, *, pour_proof=None, source_state=None) -> dict:
     differential = (
         isinstance(settings, dict) and settings.get("engine") == "differential"
     )
@@ -310,6 +310,6 @@ def solve_project(path: str | Path, settings: dict, *, pour_proof=None) -> dict:
     from ..provenance import build_source_summary
 
     result["source_summary"] = build_source_summary(
-        data["pcbs"][0], settings, result=result
+        data["pcbs"][0], settings, state=source_state, result=result
     )
     return result

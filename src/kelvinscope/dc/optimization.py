@@ -653,7 +653,7 @@ def optimize_board(board, config):
     }
 
 
-def optimize_project(path, config, *, pour_proof=None):
+def optimize_project(path, config, *, pour_proof=None, source_state=None):
     start = perf_counter()
     if (
         not isinstance(config, dict)
@@ -695,6 +695,6 @@ def optimize_project(path, config, *, pour_proof=None):
     result.update(
         input=provenance,
         seconds=perf_counter() - start,
-        source_summary=build_source_summary(board, config, result=result),
+        source_summary=build_source_summary(board, config, state=source_state, result=result),
     )
     return result

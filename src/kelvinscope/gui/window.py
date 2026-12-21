@@ -46,7 +46,7 @@ from .. import __version__
 from .canvas import AQUA, BLUE, GOLD, GREEN, MODES, RED, Canvas
 from .editor import Editor, add, bar, button, table, template, validate
 from .results import Results, fill, num
-from .service import NAMES, port_review, read, remove_save_temp, write
+from .service import NAMES, copy_required, port_review, read, remove_save_temp, write
 from .style import app_icon, icon
 
 TITLE = "KelvinScope   " + __version__
@@ -505,7 +505,7 @@ class Window(QMainWindow, Results):
             a.triggered.connect(lambda checked=False: fn(checked) if check else fn())
             menus[m].addAction(a)
             if (
-                m in (1, 2, 3) or name in ("保存", "导出", "关闭工程")
+                m in (1, 2, 3) or name in ("保存", "另存为", "导出", "关闭工程")
             ) and name != "取消":
                 self.bound.append(a)
             return a
@@ -514,7 +514,7 @@ class Window(QMainWindow, Results):
         action(0, "打开工程目录", self.folder)
         action(0, "打开分析项目", self.restore, "Ctrl+Shift+O")
         action(0, "保存", self.save, "Ctrl+S", "save")
-        action(0, "另存为", self.save_as)
+        action(0, "另存为", self.save_as, "Ctrl+Shift+S")
         action(0, "关闭工程", self.show_home, "Ctrl+W")
         self.tools.addSeparator()
         action(1, "配置", self.edit, "Ctrl+,", "config", BLUE)
@@ -596,7 +596,8 @@ class Window(QMainWindow, Results):
     def update_save_status(self):
         if self.session_path:
             name = Path(self.session_path).name
-            self.session_status.setText(("● " if self.dirty else "✓ ") + name)
+            prefix = "需另存 · " if copy_required(self.state) else ("● " if self.dirty else "✓ ")
+            self.session_status.setText(prefix + name)
             self.session_status.setToolTip(self.session_path)
             mark = "*" if self.dirty else ""
             self.setWindowTitle(f"{mark}{name}   —   {TITLE}")
@@ -1028,7 +1029,9 @@ class Window(QMainWindow, Results):
                     self.editor = None
                 self.state = s
                 self.session_path = self.target if kind == "restore" else ""
-                self.dirty = bool(kind == "open" and s.get("config"))
+                self.dirty = bool(
+                    (kind == "open" and s.get("config")) or s.get("migration_pending")
+                )
                 sel = next(
                     i for i, b in enumerate(data["boards"]) if b["uuid"] == s["pcb"]
                 )
@@ -1051,15 +1054,20 @@ class Window(QMainWindow, Results):
                         False,
                     )
                     self.edit()
-                if s.get("stale"):
-                    self.note(
-                        "结果待复核 · 输入变化或软件版本变化，配置已保留",
-                        GOLD,
-                    )
                 if kind == "restore" and result["dirs"]:
                     self.restore_results(result["dirs"])
                 if kind == "restore" and not result["dirs"] and not s.get("stale"):
                     self.restore_results({})
+                if s.get("stale"):
+                    self.note(
+                        "结果待复核 · 保存将另存配置，历史结果保留在原文件",
+                        GOLD,
+                    )
+                elif s.get("migration_pending"):
+                    self.note(
+                        "旧版会话已载入 · Ctrl+S 将另存为新版，保留原文件",
+                        GOLD,
+                    )
                 if kind == "open" and "demo" in s and self.readiness["status"] == "可继续计算":
                     self.calculate("solve")
             elif kind in NAMES:
@@ -1084,6 +1092,8 @@ class Window(QMainWindow, Results):
                 if kind == "save":
                     self.remember(self.target)
                     self.session_path = self.target
+                    for key in ("migration_pending", "migrated_from", "save_copy_required"):
+                        self.state.pop(key, None)
                     self.dirty = False
                     self.update_save_status()
                     action = self.pending_action
@@ -1185,6 +1195,7 @@ class Window(QMainWindow, Results):
             return
         self.cancel()
         self.state["changed"] = True
+        self.state["save_copy_required"] = True
         self.discard()
         self.mark_dirty()
         self.note("结果已失效 · 输入发生变化，请重新打开工程", RED)
@@ -1401,7 +1412,7 @@ class Window(QMainWindow, Results):
             results=self.results,
             failure=self.calculation_failure,
         )
-        # 来源摘要属于运行时状态。保存 session.1 时由 service.save 剔除。
+        # 来源摘要属于运行时状态。保存时由 service.save 转入 session.2.provenance。
         s["source_summary"] = self.readiness["source_summary"]
         overall = self.readiness["status"]
         self.readiness_color = {"已阻断": RED, "需确认": GOLD, "可继续计算": GREEN}[
@@ -1414,10 +1425,10 @@ class Window(QMainWindow, Results):
         rows = self.readiness["items"]
         fill(
             self.preparation,
-            ["状态", "对象 / 范围", "依据", "定位", "建议动作"],
+            ["状态 / 来源", "对象 / 参数", "数值 / 检查依据", "定位", "建议动作"],
             [
                 [
-                    LABELS[r["status"]],
+                    r.get("label") or LABELS[r["status"]],
                     r["subject"],
                     r["evidence"],
                     r["location"],
@@ -1428,15 +1439,27 @@ class Window(QMainWindow, Results):
         )
         for i, row in enumerate(rows):
             color = {"BLOCKED": RED, "NEEDS_REVIEW": GOLD, "PASS": GREEN}[row["status"]]
+            if item := row.get("source_item"):
+                if not item["applicable"]:
+                    color = "#94a7bb"
+                elif item["source"] == "assumption":
+                    color = GOLD
+                elif item["source"] == "user":
+                    color = AQUA
             self.preparation.item(i, 0).setForeground(QColor(color))
-        for i, width in enumerate((90, 195, 350, 300)):
+        for i, width in enumerate((125, 170, 395, 250)):
             self.preparation.setColumnWidth(i, width)
         self.preparation.resizeRowsToContents()
+        for i, row in enumerate(rows):
+            if "source_item" in row:
+                self.preparation.setRowHeight(i, 32)
         self.preparation.scrollToTop()
 
     def locate_preparation(self, i, _column):
         row = self.readiness["items"][i]
-        if row["diagnostic"]:
+        if row.get("source_item"):
+            self.show_source(row["source_item"])
+        elif row["diagnostic"]:
             self.locate_diagnostic(row["diagnostic"])
         else:
             self.report(
@@ -1528,6 +1551,9 @@ class Window(QMainWindow, Results):
         ):
             self.cancel()
             self.results.pop("solve")
+            if self.session_path:
+                self.state["save_copy_required"] = True
+                self.update_save_status()
             self.state.get("times", {}).pop("solve", None)
             self.properties[0].clear()
             self.dirs.pop("solve")
@@ -1761,6 +1787,8 @@ class Window(QMainWindow, Results):
 
     def discard(self):
         self.calculation_failure = ""
+        if self.session_path and self.dirs:
+            self.state["save_copy_required"] = True
         self.results, self.dirs = {}, {}
         self.state["times"] = {}
         for k in ("solved_contact", "recommendation", "ui"):
@@ -1782,6 +1810,8 @@ class Window(QMainWindow, Results):
         self.cancel()
         had_results = bool(self.results)
         self.state.pop("stale", None)
+        self.state.pop("result_review", None)
+        self.state.pop("demo", None)
         self.state.update(
             config=c, source=source, confirmed=confirmed, contact="主接触"
         )
@@ -1918,6 +1948,7 @@ class Window(QMainWindow, Results):
                 if cfg["pcb"] not in (self.board["uuid"], self.board["name"]):
                     raise ValueError("推荐与当前 PCB 不匹配")
                 validate(self.board, cfg)
+                s.pop("demo", None)
                 s.update(
                     config=cfg,
                     contact="主接触",
@@ -1947,17 +1978,30 @@ class Window(QMainWindow, Results):
         if not self.board or self.process:
             return False
         path = self.session_path
-        if not path:
+        if not path or copy_required(self.state):
             return self.save_as()
         return self.start("save", target=path)
 
     def save_as(self):
-        if not self.board:
+        if not self.board or self.process:
             return False
+        new_only = copy_required(self.state)
+        suggestion = self.session_path
+        title = "另存为分析项目 · 包含私人 PCB 数据"
+        if new_only:
+            suffix = "新版" if self.state.get("migration_pending") else "副本"
+            if self.state.get("changed") or self.state.get("stale"):
+                suffix = "仅配置"
+                title = "另存配置 · 旧结果已失效，保留在原文件中"
+            else:
+                title = "另存为新文件 · 保留原会话"
+            if suggestion:
+                p = Path(suggestion)
+                suggestion = str(p.with_name(f"{p.stem}-{suffix}.kscope"))
         path = QFileDialog.getSaveFileName(
             self,
-            "另存为分析项目 · 包含私人 PCB 数据",
-            self.session_path,
+            title,
+            suggestion,
             "KelvinScope (*.kscope)",
         )[0]
         if not path:
@@ -1966,6 +2010,9 @@ class Window(QMainWindow, Results):
             path += ".kscope"
         destination = Path(path).resolve()
         current = Path(self.session_path).resolve() if self.session_path else None
+        if new_only and destination.exists():
+            self.note("请使用新文件名，原会话和历史结果已保留", GOLD)
+            return False
         if destination.exists() and destination != current:
             answer = QMessageBox.question(
                 self,

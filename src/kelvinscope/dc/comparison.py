@@ -422,8 +422,9 @@ def evaluate(meta,rec,folders,boards):
 
 
 def save(out,meta,diff):
-    for name,data in [("comparison",meta),("geometry_diff",diff),("diagnostics",{k:meta[k] for k in ("inputs","groups","review","unrelated","via_changes")})]:
+    for name,data in [("comparison",meta),("geometry_diff",diff),("diagnostics",{k:meta[k] for k in ("inputs","groups","review","unrelated","via_changes","source_summary")})]:
         (out/(name+".json")).write_text(serialize(data),"utf8")
+    (out / "source-summary.json").write_text(serialize(meta.get("source_summary", {})), "utf8")
     for file in ("comparison.csv","prediction_vs_recalculation.csv"):
         with (out/file).open("w",encoding="utf-8-sig",newline="") as f:
             writer=csv.DictWriter(f,fieldnames=list(meta["rows"][0]))
@@ -433,10 +434,12 @@ def save(out,meta,diff):
     page = html.replace("COMPARE_DATA", serialize([meta, diff]).replace("<", "\\u003c"))
     page = page.replace("</body>", source_html(meta.get("source_summary")) + "</body>")
     page = page.replace("</html>", source_html(meta.get("source_summary")) + "</html>") if "</body>" not in page else page
+    if meta.get("revised_source_summary"):
+        page = page.replace("</html>", source_html(meta["revised_source_summary"], title="改版参数来源") + "</html>")
     (out/"index.html").write_text(page, "utf8")
 
 
-def command(args):
+def command(args, *, source_state=None):
     out=args.output
     for path in (args.path,args.revised):
         entry=project_entry(path)
@@ -449,6 +452,11 @@ def command(args):
         boards,meta,diff=prepare(args.path,args.revised,cfg,rec,before_proof=args.pour_proof,after_proof=args.revised_proof,
                                  mapping=read(args.probe_map) if args.probe_map else None,pcb=args.pcb,channel=args.channel)
         refine(meta,args.refine_mm)
+        # 两版使用各自实际的取样映射与追加网格。
+        meta["source_summary"], meta["revised_source_summary"] = [
+            build_source_summary(b, c, state=source_state)
+            for b, c in zip(boards, meta["configs"], strict=True)
+        ]
         folders=[out/"before",out/"after"]
         for index,(b,c,d) in enumerate(zip(boards,meta["configs"],folders,strict=True)):
             solve_version(b,c,d,workers=args.workers,

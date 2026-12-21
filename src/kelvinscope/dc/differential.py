@@ -306,6 +306,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
         **peaks,
         **info,
     )
+    postprocess_started = begin("field_postprocess")
     field = []
     if capture is not None:
         capture(patches, np.column_stack(potentials))
@@ -326,6 +327,7 @@ def responses(m, cfg, mesh, step, final=False, variation=None, *, capture=None):
                 }
             )
         end(field_started)
+    end(postprocess_started)
     return row, field
 
 

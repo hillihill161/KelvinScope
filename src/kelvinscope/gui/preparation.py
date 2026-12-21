@@ -1,7 +1,13 @@
 """桌面分析准备摘要。只解释证据，不修改板、诊断、工况或求解门禁。"""
 
 from ..batch.stages import status
-from ..provenance import SOURCE_LABELS, build_source_summary, format_source_item
+from ..provenance import build_source_summary
+from ..source_display import (
+    display_items,
+    source_label,
+    source_location,
+    source_preview,
+)
 
 LABELS = {"BLOCKED": "已阻断", "NEEDS_REVIEW": "需复核", "PASS": "已确认"}
 STAGES = {
@@ -83,7 +89,7 @@ def _open(board, d, verified, diagnostics):
                     f"衍生 OPEN · 缺同版凭据。仅在缓存对照中，焊盘导电区由 "
                     f"{len(match['regions'])} 个变为 1 个。对照覆铜 {parents}"
                 ),
-                "补同版凭据后复查连通，当前仍拒算",
+                "在隔离副本完成重铺与制造层复验，再生成匹配凭据并复查连通",
             )
         return review
     if (
@@ -184,7 +190,7 @@ def summarize(
             "BLOCKED",
             "覆铜凭据",
             f"{len(checks)} 区 · 缺少或未通过同版重铺与制造层复验",
-            "工程菜单载入与当前板匹配的凭据",
+            "在隔离副本完成同版重铺和制造层复验，再载入匹配凭据",
         )
     for d in diagnostics:
         code = d["code"]
@@ -203,7 +209,7 @@ def summarize(
                 "BLOCKED",
                 f"{name} · {target}",
                 message,
-                "核对缓存与同版凭据，勿用边框代替铜面",
+                "在隔离副本完成同版重铺、保存重开和制造层复验，勿用边框代替铜面",
                 d,
             )
         elif code in ("NO_METAL", "NO_CONTACT"):
@@ -315,18 +321,17 @@ def summarize(
     )
     # 来源项展示在同一准备摘要中，但不改变已有的计算门禁状态。这样假设
     # 参数会被明确标注，同时不会把历史工作流中可计算的板意外阻断。
-    for item in source_summary["parameters"]:
-        missing = item["source"] == "missing"
+    for item in display_items(source_summary):
+        missing = item["source"] == "missing" and item["applicable"]
         rows.append(
             {
                 "status": "NEEDS_REVIEW" if missing else "PASS",
-                "subject": f"关键参数 · {item['label']}",
-                "evidence": (
-                    f"{format_source_item(item)} · 来源 {SOURCE_LABELS[item['source']]} · "
-                    + item["basis"]
-                ),
-                "location": "运行时来源摘要",
-                "action": "补充缺失输入" if missing else "查看来源依据",
+                "source_item": item,
+                "label": source_label(item),
+                "subject": item["label"],
+                "evidence": source_preview(item),
+                "location": source_location(item),
+                "action": "补充缺失输入" if missing else "点击查看依据" if item["applicable"] else "无需补充",
                 "diagnostic": None,
             }
         )

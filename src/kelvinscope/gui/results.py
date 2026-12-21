@@ -6,7 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHeaderView
 
-from ..provenance import SOURCE_LABELS, format_source_item
+from ..source_display import display_items, source_details, source_label, source_preview
 from .canvas import AQUA, BLUE, RED
 from .editor import ENGINES, ROLES, add, mode, select_pad
 
@@ -38,6 +38,20 @@ def fill(table, cols, values):
 
 
 class Results:
+    def show_source(self, item):
+        title = " · ".join(filter(None, (item.get("channel"), item["label"])))
+        fields = []
+        for i, (key, value) in enumerate(source_details(item)):
+            color = AQUA if not i else "#deebf5"
+            content = txt(value).replace("\n", "<br>")
+            fields.append(
+                f'<p style="margin-top:10px;margin-bottom:2px;color:#9fb6cb">{txt(key)}</p>'
+                f'<p style="margin-top:0;color:{color}">{content}</p>'
+            )
+        self.properties[0].setHtml(f'<h3 style="color:{AQUA}">{txt(title)}</h3>' + "".join(fields))
+        self.right.show()
+        self.right.setCurrentIndex(0)
+
     def report(self, title, rows, desc="", page=2):
         widget = self.properties[page]
         widget.setHtml(
@@ -71,41 +85,16 @@ class Results:
         info = [
             ("模型", ENGINES[mode(cfg)]),
             ("来源", self.state.get("source")),
-            ("铜  Ω·m", cfg.get("rho_ohm_m")),
-            ("镀层 µm", cfg.get("via_plating_um")),
-            ("网格 mm", ", ".join(map(str, cfg.get("steps_mm", [])))),
         ]
-        for item in self.state.get("source_summary", {}).get("parameters", []):
-            info.append(
-                (
-                    "来源 · " + item["label"],
-                    format_source_item(item) + " · " + SOURCE_LABELS[item["source"]],
-                )
-            )
-        if channels:
-            info.extend(
-                [
-                    ("分流电阻 Ω", ch["ohm"]),
-                    ("方向", ch.get("direction")),
-                    ("极性", ch.get("polarity")),
-                ]
-            )
-        for k, name in ROLES.items():
-            if k not in ch:
+        for item in display_items(self.state.get("source_summary")):
+            if item.get("channel", title) != title or not item.get("applicable", True):
                 continue
-            for p in ch[k] if k == "sources" else [ch[k]]:
-                info.append(
-                    (
-                        name,
-                        f"{p.get('ref') or ''}.{p.get('pad', '—')}  {p.get('net', '')}",
-                    )
-                )
+            info.append((item["label"], source_preview(item) + " · " + source_label(item)))
         self.report(
             title + " · 工况参数",
             info,
-            "来源说明\n"
-            + str(cfg.get("origins", self.state.get("source")))
-            + "\n请核对方向、材料与接触假设。\n来源摘要中的依据与分类用于追溯，不改变求解公式。",
+            "在下方“分析准备”点选参数，查看原始值、来源对象和转换依据。"
+            "\n请核对方向、材料与接触假设。",
             1,
         )
         for t in (self.matrix, self.mesh, self.contrib, self.ranks, self.compare_table):

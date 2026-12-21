@@ -15,7 +15,11 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import __version__
-from ..provenance import SOURCE_LABELS, build_source_summary, format_source_item
+from ..provenance import (
+    SUMMARY_SCHEMA,
+    build_source_summary,
+    source_html,
+)
 
 RESULT = {
     "solve": "dc.json",
@@ -23,7 +27,8 @@ RESULT = {
     "compare": "comparison.json",
 }
 NAMES = {"solve": "直流分析", "optimize": "取样优化", "compare": "改板复算"}
-SESSION_FORMAT = "kelvinscope.session.1"
+SESSION_FORMAT = "kelvinscope.session.2"
+LEGACY_SESSION_FORMAT = "kelvinscope.session.1"
 
 
 def read(p):
@@ -40,6 +45,61 @@ def write(p, data):
 def sha(p):
     with Path(p).open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def config_digest(config):
+    if not isinstance(config, dict):
+        return None
+    raw = json.dumps(
+        config, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
+    ).encode("utf8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def persistent_provenance(state):
+    """返回可写入 session.2 的来源快照。
+
+    结果目录中的来源摘要仍按各次运行保存，session 只保存当前工作区快照，
+    避免恢复时把历史结果冒充为当前输入。
+    """
+    summary = state.get("source_summary")
+    if not isinstance(summary, dict):
+        summary = state.get("provenance")
+    if not isinstance(summary, dict):
+        return {
+            "schema": SUMMARY_SCHEMA,
+            "parameters": [],
+            "status": "needs_rebuild",
+            "reason": "打开 session.1 时没有来源摘要，恢复工程后重建",
+            "software_version": __version__,
+        }
+    parameters = []
+    for original in summary.get("parameters", []):
+        if not isinstance(original, dict):
+            continue
+        item = dict(original)
+        item.setdefault("source_object", {})
+        item.setdefault("raw_value", item.get("value"))
+        item.setdefault("conversion", "旧来源摘要未记录转换依据")
+        item.setdefault("source_type", item.get("source"))
+        item.setdefault("original_value", item.get("raw_value"))
+        item.setdefault("conversion_basis", item.get("conversion"))
+        item.setdefault(
+            "impact",
+            "依赖该参数的定量计算或结论不可确认"
+            if item.get("source") == "missing"
+            else "用于当前模型输入和可追溯结论",
+        )
+        parameters.append(item)
+    return {
+        "schema": SUMMARY_SCHEMA,
+        "parameters": parameters,
+        "config_sha256": config_digest(state.get("config")),
+        "input_stamps": state.get("stamps", []),
+        "software_version": __version__,
+        "session_source": state.get("source"),
+        "status": "complete" if summary.get("parameters") else "needs_rebuild",
+    }
 
 
 def remove_save_temp(target, root):
@@ -171,7 +231,7 @@ def relocate_candidates(s, target):
         old = s.get(key)
         if old and not Path(old).is_file():
             meta = locations.get(key, {})
-            candidate = base / meta.get("relative_path", Path(old).name)
+            candidate = base / (meta.get("relative_path") or Path(old).name)
             if candidate.is_file():
                 found[key] = str(candidate)
     return found
@@ -333,6 +393,7 @@ def compact_board(board, root):
             "source",
             "edit_version",
             "input_sha256",
+            "project_info",
             "ports_sha256",
             "open_review",
             "stages",
@@ -364,7 +425,6 @@ def compact_board(board, root):
 def load(s, root, validate_explicit_proof=False):
     from ..api import analyze, serialize
     from ..chains import candidate, identify
-    from ..proof import digest
 
     p = entry(s["path"])
     proof = s.get("proof") or None
@@ -412,7 +472,6 @@ def load(s, root, validate_explicit_proof=False):
         info = identify(dict(data, pcbs=[selected]), read(s.pop("nets")))
         s["identified"] = candidate(info)
     result = {"projectDiagnostics": data["project"]["diagnostics"], "boards": []}
-    selected["input_sha256"] = digest(data["project"]["files"])
     if not selected["blocked"] and selected["outline"] is not None:
         cache_ports(selected, root / "ports.bin")
     cache_started = time.perf_counter()
@@ -505,7 +564,13 @@ def compute(kind, s, dirs, root):
     write(config, cfg)
     out = root / kind
     print(NAMES[kind], "·", cfg["pcb"], "·", cfg.get("steps_mm"), "mm", flush=True)
-    rc = main(args + ["--config", str(config), "-o", str(out)])
+    # 在生成 JSON 和报告之前传入来源上下文。视图只裁剪场量，不再推断来源。
+    context = {k: s[k] for k in ("source", "demo", "confirmed") if k in s}
+    if kind == "solve":
+        context["contact"] = label
+        if "optimization" in s["config"]:
+            context["planned_optimization"] = opt
+    rc = main(args + ["--config", str(config), "-o", str(out)], source_state=context)
     result = out / RESULT[kind]
     if not result.is_file():
         if (out / "diagnostics.json").exists():
@@ -519,9 +584,6 @@ def compute(kind, s, dirs, root):
             )
         raise ValueError("输入不完整，见求解日志")
     data = read(result)
-    data["source_summary"] = s.get("source_summary") or build_source_summary(
-        config=cfg, state=s, result=data
-    )
     if rc == 2 or data.get("status") == "rejected":
         err = data.get("error", {})
         raise ValueError(f"{err.get('code')} · {err.get('message')} {str(err)[:500]}")
@@ -546,21 +608,38 @@ def files(dirs):
                 yield kind + "/" + p.relative_to(folder).as_posix(), p
 
 
+def copy_required(state):
+    """迁移或结果失效后只允许新建文件，保留源会话及其历史结果。"""
+    return any(state.get(k) for k in (
+        "migration_pending", "changed", "stale", "result_review", "save_copy_required"
+    ))
+
+
 def save(s, dirs, target, root):
     target = destination(s, target)
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
     absent_inputs = missing_inputs(s)
     current_stamps = None if absent_inputs else stamps(s)
     stale_inputs = bool(absent_inputs or s.get("changed")) or (
-        current_stamps != s.get("stamps")
+        "stamps" in s and current_stamps != s["stamps"]
     )
-    if stale_inputs:
-        dirs = {}
+    if stale_inputs and (dirs or not s.get("changed")):
+        raise ValueError("INPUT_CHANGED · 工程或凭据已变化，已取消保存。请复核后另存配置，原结果保留。")
+    new_only = copy_required(s)
+    if new_only and target.exists():
+        raise ValueError(f"请另存为新文件，保留原会话与历史结果 · {target}")
     archive = root / "session.zip"
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=2) as z:
         manifest = {}
         state = dict(s)
-        # source_summary 是本轮运行时/导出摘要，不改变 session.1 的持久化字段。
+        # 运行时摘要存入 session.2 的 provenance。source_summary 保持运行时字段名，
+        # 这样旧调用方不会把摘要误当成结果文件。
+        state["provenance"] = persistent_provenance(s)
         state.pop("source_summary", None)
+        state.pop("migration_pending", None)
+        state.pop("migrated_from", None)
+        state.pop("save_copy_required", None)
         state["locations"] = input_locations(s, target)
         if stale_inputs:
             state["changed"] = True
@@ -587,7 +666,14 @@ def save(s, dirs, target, root):
             os.fsync(dest.fileno())
         if current_stamps is not None and stamps(s) != current_stamps:
             raise ValueError("INPUT_CHANGED · 保存期间工程或凭据发生变化")
-        os.replace(temporary, target)
+        if new_only:
+            # 目标在选名后被创建时也必须拒绝替换。Windows rename 原生拒绝重名。
+            if os.name == "nt":
+                os.rename(temporary, target)
+            else:
+                os.link(temporary, target)
+        else:
+            os.replace(temporary, target)
     finally:
         try:
             temporary.unlink(missing_ok=True)
@@ -599,33 +685,88 @@ def save(s, dirs, target, root):
 
 
 def reopen(target, root, relocate=None):
-    with zipfile.ZipFile(target) as z:
-        manifest = json.loads(z.read("sha256.json"))
-        raw = z.read("session.json")
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        archive = zipfile.ZipFile(target)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise ValueError("分析项目文件损坏 · 不是有效 ZIP") from exc
+    with archive as z:
+        try:
+            manifest = json.loads(z.read("sha256.json"))
+            raw = z.read("session.json")
+        except (KeyError, json.JSONDecodeError, zipfile.BadZipFile) as exc:
+            raise ValueError("分析项目清单损坏 · 缺少可读的 session.json 或 sha256.json") from exc
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("session.json"), str):
+            raise TypeError("分析项目清单损坏 · session.json 摘要缺失")
+        if any(not isinstance(name, str) or not isinstance(digest, str) for name, digest in manifest.items()):
+            raise TypeError("分析项目清单损坏 · 文件名或摘要类型错误")
         if hashlib.sha256(raw).hexdigest() != manifest["session.json"]:
             raise ValueError("分析项目摘要损坏")
-        meta = json.loads(raw)
-        format_version = meta.get("format", SESSION_FORMAT)
-        if format_version != SESSION_FORMAT:
+        try:
+            meta = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("分析项目摘要损坏 · session.json 不是有效 JSON") from exc
+        if not isinstance(meta, dict):
+            raise TypeError("分析项目损坏 · session.json 顶层应为对象")
+        format_version = meta.get("format", LEGACY_SESSION_FORMAT)
+        if format_version not in (LEGACY_SESSION_FORMAT, SESSION_FORMAT):
             raise ValueError("不支持的分析文件格式 " + str(format_version))
-        s = meta["state"]
+        s = meta.get("state")
+        if not isinstance(s, dict):
+            raise TypeError("分析项目摘要损坏 · state 不是对象")
+        if not isinstance(s.get("path"), str) or not s["path"].strip():
+            raise ValueError("分析项目损坏 · session.json 的 state.path 缺失")
+        if "config" in s and not isinstance(s["config"], dict):
+            raise TypeError("分析项目损坏 · session.json 的 state.config 应为对象")
+        names = z.namelist()
+        if len(names) != len(set(names)) or set(names) != set(manifest) | {"sha256.json"}:
+            raise ValueError("分析项目清单损坏 · ZIP 内容与 sha256.json 不一致或文件名重复")
+        migrated = format_version == LEGACY_SESSION_FORMAT
+        if migrated:
+            # session.1 的来源在内存中重建，首次保存强制另存。
+            old_summary = s.get("source_summary")
+            s["provenance"] = (
+                old_summary
+                if isinstance(old_summary, dict)
+                else {
+                    "schema": SUMMARY_SCHEMA,
+                    "parameters": [],
+                    "status": "needs_rebuild",
+                    "reason": "session.1 未保存来源记录，须根据当前工程和工况重建",
+                }
+            )
+            s["migration_pending"] = True
+            s["migrated_from"] = LEGACY_SESSION_FORMAT
         apply_relocation(s, relocate)
         apply_relocation(s, relocate_candidates(s, target))
         missing = missing_inputs(s)
         if missing:
             raise RelocationRequired(missing)
+        saved_provenance = s.get("provenance")
+        if (
+            isinstance(saved_provenance, dict)
+            and saved_provenance.get("config_sha256")
+            and saved_provenance["config_sha256"] != config_digest(s.get("config"))
+        ):
+            # 配置和来源快照不一致时保留配置，但不复用旧结果。
+            s["changed"] = True
         before = s.get("stamps")
         load(s, root, validate_explicit_proof=True)
+        if s.get("source_summary"):
+            s["provenance"] = persistent_provenance(s)
         dirs = {}
         if before != s["stamps"] or s.get("changed"):
             s.pop("ui", None)
             s["confirmed"] = False
             s["stale"] = True
+            s["save_copy_required"] = True
             s.pop("changed", None)
             return s, dirs
         old_version = meta.get("software_version", meta.get("version", "0.0.0"))
         if old_version != __version__:
             s["stale"] = True
+            s["save_copy_required"] = True
             s["result_review"] = True
             old_parts = str(old_version).split(".")
             current_parts = __version__.split(".")
@@ -670,10 +811,13 @@ def reopen(target, root, relocate=None):
                 or "\\" in name
                 or dest.suffix not in (".json", ".npz", ".html", ".csv", ".js")
             ):
-                raise ValueError("非法分析文件路径")
+                raise ValueError("非法分析文件路径 · " + name)
             dest.parent.mkdir(exist_ok=True, parents=True)
-            with z.open(name) as i, dest.open("xb") as f:
-                shutil.copyfileobj(i, f)
+            try:
+                with z.open(name) as i, dest.open("xb") as f:
+                    shutil.copyfileobj(i, f)
+            except (OSError, zipfile.BadZipFile) as exc:
+                raise ValueError(f"分析文件损坏 · {name}") from exc
             if sha(dest) != digest:
                 raise ValueError("分析结果摘要损坏 · " + name)
             dirs[key] = str(root / key)
@@ -706,7 +850,7 @@ def export(s, dirs, target, root):
                     break
     data = {
         "version": __version__,
-        "session": s,
+        "session": dict(s, provenance=persistent_provenance(s)),
         "source_summary": source_summary,
     }
     with (target / "工况.csv").open("x", encoding="utf-8-sig", newline="") as f:
@@ -725,6 +869,12 @@ def export(s, dirs, target, root):
         )
         for kind in dirs:
             v = data[kind] = read(target / kind / RESULT[kind])
+            recorded = (v.get("source_summary") or {}).get("parameters", [])
+            if not recorded or any("applicable" not in row for row in recorded):
+                page.append(
+                    f"<p>{NAMES[kind]}来自历史会话。原报告保留了当时的数据，"
+                    "本页按当前配置重建来源。如需核对本次计算的来源，请重新计算并导出。</p>"
+                )
             doc = "dc.html" if kind == "solve" else "index.html"
             page.append(
                 f'<h2><a href="{kind}/{doc}">{NAMES[kind]} · 打开交互报告</a></h2>{esc(s["times"][kind])}　{esc(v.get("status") or ("网格稳定" if v["stable"] else "需要复核"))}'
@@ -805,36 +955,25 @@ def export(s, dirs, target, root):
                             ]
                         )
     write(target / "analysis.json", data)
+    page.append(source_html(source_summary))
     page.append(
-        '<h2>关键参数来源</h2><div class="scroll"><table><tr><th>参数</th><th>数值</th><th>来源</th><th>依据</th></tr>'
-    )
-    for item in (source_summary or {}).get("parameters", []):
-        page.append(
-            "<tr><td>"
-            + esc(item.get("label"))
-            + "</td><td>"
-            + esc(format_source_item(item))
-            + "</td><td>"
-            + esc(SOURCE_LABELS.get(item.get("source"), item.get("source")))
-            + "</td><td>"
-            + esc(item.get("basis"))
-            + "</td></tr>"
-        )
-    page.append(
-        '</table></div><p><a href="analysis.json">完整分析数据</a>　<a href="工况.csv">工况与误差</a></p><img src="PCB.png">'
+        '<p><a href="analysis.json">完整分析数据</a>　<a href="工况.csv">工况与误差</a></p><img src="PCB.png">'
     )
     if (target / "compare.png").exists():
         page.append('<img src="compare.png">')
-    for title, key in (
-        ("参数、层叠与模型假设", "config"),
-        ("输入摘要", "stamps"),
-        ("诊断", "diagnostics"),
-    ):
-        page.append(
-            f"<details><summary>{title}</summary><pre>"
-            + esc(json.dumps(s[key], ensure_ascii=False, indent=2))
-            + "</pre></details>"
-        )
+    for index, stamp in enumerate(s.get("stamps", [])):
+        title = "原版" if index == 0 else "改版"
+        page.append(f"<details><summary>{title}输入文件与 SHA-256</summary>")
+        for name, checksum in stamp.get("files", {}).items():
+            page.append(f"<p>{esc(name)}　<code>{esc(checksum)}</code></p>")
+        if stamp.get("proof"):
+            page.append(f"<p>覆铜凭据　<code>{esc(stamp['proof'])}</code></p>")
+        page.append("</details>")
+    if s.get("diagnostics"):
+        page.append("<details><summary>诊断</summary>")
+        for d in s["diagnostics"]:
+            page.append(f"<p>{esc(d.get('code', ''))}　{esc(d.get('message', ''))}</p>")
+        page.append("</details>")
     (target / "index.html").write_text("\n".join(page) + "</html>", "utf8")
 
 

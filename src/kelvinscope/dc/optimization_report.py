@@ -146,6 +146,7 @@ def export_optimization(data, folder):
             "scope",
             "board",
             "summary",
+            "source_summary",
         )
         if k in data
     }
@@ -210,6 +211,7 @@ def export_optimization(data, folder):
         _write(folder / (file + ".json"), serialize(obj))
     tables(data, folder)
     _write(folder / "optimization.json", raw)
+    _write(folder / "source-summary.json", serialize(data.get("source_summary", {})))
     page = html.replace("DATA_BLOCK", raw.replace("<", "\\u003c"))
     page = page.replace(
         "</body>", source_html(data.get("source_summary")) + "</body>"
@@ -222,7 +224,7 @@ def export_optimization(data, folder):
     _write(folder / "index.html", page)
 
 
-def command(path, config, output, *, pour_proof=None):
+def command(path, config, output, *, pour_proof=None, source_state=None):
     entry = project_entry(path)
     if entry.suffix.lower() != ".eprj3":
         raise ValueError("优化入口需要离线 .eprj3 工程")
@@ -231,7 +233,7 @@ def command(path, config, output, *, pour_proof=None):
         raise ValueError("请指定新的优化目录，已有结果保持不变")
     cfg = loads(config.read_text("utf-8-sig"))
     try:
-        data = optimize_project(entry, cfg, pour_proof=pour_proof)
+        data = optimize_project(entry, cfg, pour_proof=pour_proof, source_state=source_state)
     except (DCError, GEOSException, ArithmeticError) as e:
         error = (
             e.detail
@@ -246,7 +248,7 @@ def command(path, config, output, *, pour_proof=None):
             "error": error,
             "input": error.get("input"),
         }
-        data["source_summary"] = build_source_summary(config=cfg, result=data)
+        data["source_summary"] = build_source_summary(config=cfg, state=source_state, result=data)
         print(str(e), file=sys.stderr)
         export_optimization(data, output)
         return (

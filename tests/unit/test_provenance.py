@@ -54,9 +54,7 @@ def by_key(summary):
 
 
 def test_summary_keeps_value_unit_source_and_basis_for_every_parameter():
-    values = by_key(
-        build_source_summary(board(), config(), state={"confirmed": True})
-    )
+    values = by_key(build_source_summary(board(), config(), state={"confirmed": True}))
     assert {item["source"] for item in values.values()} <= set(SOURCE_CATEGORIES)
     assert values["copper_thickness"]["source"] == "user"
     assert values["resistivity"]["source"] == "user"
@@ -73,6 +71,7 @@ def test_missing_inputs_are_never_marked_extracted():
     assert values["current_inlet"]["source"] == "missing"
     assert values["via_plating"]["source"] == "missing"
     assert values["pour_proof"]["source"] == "missing"
+    assert "不可确认" in values["copper_thickness"]["impact"]
     assert all(item["source"] != "extracted" for item in values.values())
 
 
@@ -91,3 +90,90 @@ def test_source_html_renders_nested_summary_rows_and_labels():
     assert page.count("<tr>") == len(summary["parameters"]) + 1
     assert "铜厚" in page and "用户输入/确认" in page
     assert "分流电阻值" in page and "工程提取" in page
+    assert "原始值" in page and "转换依据" in page and "来源对象 / 用户记录" in page
+
+
+def test_partial_channels_preserve_valid_siblings_and_name_each_missing_input():
+    from copy import deepcopy
+
+    from kelvinscope.gui.preparation import summarize
+    from kelvinscope.source_display import display_items
+
+    cfg = config()
+    cfg["origins"] = {"assumed": "演示参数"}
+    good = cfg["channels"][0]
+    for role in ("sink", "shunt_in", "shunt_out", "sense_plus", "sense_minus"):
+        good[role]["layer"] = 1
+    good["sources"][0].update(layer=1, weight=1)
+    bad = deepcopy(good)
+    bad.update(name="B", sources=[], sink={})
+    for key in ("sense_minus", "ohm", "polarity"):
+        del bad[key]
+    cfg["channels"].append(bad)
+    summary = build_source_summary(board(), cfg)
+    values = by_key(summary)
+    for key in (
+        "sampling_terminal",
+        "shunt_resistance",
+        "sampling_polarity",
+        "current_inlet",
+        "current_outlet",
+    ):
+        assert values[key]["source"] == "missing"
+        assert values[key]["missing_fields"][0].startswith("B · ")
+    records = list(display_items(summary))
+    assert all(r["source"] != "missing" for r in records if r.get("channel") == "A")
+    assert any(
+        r["role"] == "sense_plus" and r["source"] != "missing"
+        for r in records
+        if r.get("channel") == "B"
+    )
+    assert values["test_conditions"]["missing_fields"] == ["工况 1 · B"]
+    r = next(
+        r for r in records if r.get("role") == "sense_minus" and r["channel"] == "B"
+    )
+    assert r["value"] is None and r["raw_value"] is None
+    assert "差分电压" in r["impact"] and r["source_object"]["record"].endswith(
+        "1.sense_minus"
+    )
+    assert "B · 负取样端" in source_html(summary)
+    rows = summarize(board(), state={"config": cfg})["items"]
+    assert any(
+        r.get("label") == "缺失" and "B" in r["location"] and r["subject"] == "负取样端"
+        for r in rows
+    )
+
+
+def test_display_only_conductive_layers_and_escape_user_text():
+    from kelvinscope.source_display import format_source_detail, source_preview
+
+    b = board() | {
+        "stack": [1, 2],
+        "layers": [{"id": i, "physical": {"zIndex": i * 10}} for i in range(1, 100)],
+    }
+    cfg = config()
+    cfg["channels"][0]["name"] = "<b>通道</b>"
+    summary = build_source_summary(b, cfg)
+    items = by_key(summary)
+    stack = items["engineering_layer_stack"]
+    assert source_preview(stack) == "L1 → L2"
+    assert [r["layer"] for r in stack["raw_value"]] == [1, 2]
+    assert "L99" not in format_source_detail(stack)
+    assert "1.5 mm" in source_preview(items["layer_spacing"])
+    assert "L1  35 µm" in source_preview(items["copper_thickness"])
+    assert not set("[]{}") & set(format_source_detail(items["copper_thickness"]))
+    page = source_html(summary)
+    assert "<b>通道</b>" not in page and "&lt;b&gt;通道" in page
+
+
+def test_no_false_match_by_resistance_and_no_inferred_missing_layer():
+    cfg = config()
+    del cfg["stackup"][1]["thickness_um"]
+    for key in ("shunt_in", "shunt_out"):
+        cfg["channels"][0][key].pop("ref")
+    params = by_key(build_source_summary(board(), cfg))
+    assert params["shunt_resistance"]["source"] == "user"
+    assert params["copper_thickness"]["source"] == "missing"
+    assert params["copper_thickness"]["value"][0]["value"] == 35
+    assert params["contact_area"]["records"][1]["source"] == "assumption"
+    assert params["contact_area"]["records"][1]["raw_value"] is None
