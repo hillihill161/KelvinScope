@@ -17,8 +17,12 @@ def test_source_package_manifest_and_exclusions(tmp_path):
     assert not any(name.startswith("tests/private/") for name in files)
     assert "tests/conftest.py" in files
     assert "tools/public_demo.py" in files
+    assert "tools/benchmark.py" in files
+    assert "tools/benchmark_cases.json" in files
+    assert "tools/benchmark_schema.json" in files
     assert "tools/dc_overview.html" in files
     assert "tools/fem_overview.html" in files
+    assert b"r02-contact" not in files["tools/contact_sensitivity.py"]
     assert files["LICENSE"] == (ROOT / "LICENSE").read_bytes()
     assert (
         files["requirements-lint.lock"]

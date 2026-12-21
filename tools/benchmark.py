@@ -43,7 +43,7 @@ def json_digest(value) -> str:
 
 def source_fingerprint() -> str:
     paths = sorted((ROOT / "src" / "kelvinscope").rglob("*.py"))
-    paths += [Path(__file__), CASES_FILE, ROOT / "tools" / "benchmark_schema.json"]
+    paths += [Path(__file__).resolve(), CASES_FILE, ROOT / "tools" / "benchmark_schema.json"]
     digest = hashlib.sha256()
     for path in sorted(set(paths)):
         digest.update(path.relative_to(ROOT).as_posix().encode("utf-8"))
@@ -708,6 +708,7 @@ def main(argv=None):
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--case", action="append", dest="selected_cases")
     parser.add_argument("--include-private", action="store_true")
+    parser.add_argument("--private-id", default="private-project")
     parser.add_argument("--private-project", type=Path)
     parser.add_argument("--private-config", type=Path)
     parser.add_argument("--private-proof", type=Path)
@@ -784,8 +785,8 @@ def main(argv=None):
         private_root = output / "private"
         private_root.mkdir()
         private_spec = {
-            "id": "foc-r02",
-            "title": "FOC R02 私有四层双通道工程",
+            "id": args.private_id,
+            "title": "显式启用的外部工程基准",
             "input": args.private_project.resolve(),
             "config": args.private_config.resolve(),
             "proof": args.private_proof.resolve(),
@@ -796,7 +797,7 @@ def main(argv=None):
             case = execute_case(private_spec, "private", private_root, args.repetitions, args.cprofile)
             private_summary = base_summary("private", args.repetitions, [case])
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-            failure = {"scope": "private", "case": "foc-r02", "error": str(exc)}
+            failure = {"scope": "private", "case": args.private_id, "error": str(exc)}
             failures.append(failure)
             private_summary = base_summary("private", args.repetitions, [])
             private_summary["failures"] = [failure]

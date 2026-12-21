@@ -31,7 +31,7 @@ TREES = {
     "src/kelvinscope": {".py", ".html", ".js"},
     "tests/unit": {".py"},
     "tests/integration": {".py"},
-    "tools": {".py", ".js", ".html"},
+    "tools": {".py", ".js", ".html", ".json"},
     "examples": {".json", ".eprj3", ".epcb2", ".esch2", ".ecfg", ".epan2", ".md"},
 }
 
