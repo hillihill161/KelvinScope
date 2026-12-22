@@ -2,13 +2,16 @@
 
 import hashlib
 import json
+import os
 import shutil
+import subprocess
+import sys
 import zipfile
 
 import pytest
 
 from kelvinscope.api import analyze
-from tools.build_source import FILES, ROOT, build, collect
+from tools.build_source import FILES, ROOT, TOOLS_FILES, build, collect
 
 
 def test_source_package_manifest_and_exclusions(tmp_path):
@@ -23,6 +26,14 @@ def test_source_package_manifest_and_exclusions(tmp_path):
     assert "tools/dc_overview.html" in files
     assert "tools/fem_overview.html" in files
     assert b"r02-contact" not in files["tools/contact_sensitivity.py"]
+    allowed_tools = set(TOOLS_FILES) | {"tools/LICENSE.APACHE"}
+    assert {name for name in files if name.startswith("tools/")} == allowed_tools
+    assert not {
+        "tools/foc_check.py",
+        "tools/build_foc_kit.py",
+        "tools/portable_dc.py",
+        "tools/sampling_ui.py",
+    } & files.keys()
     assert files["LICENSE"] == (ROOT / "LICENSE").read_bytes()
     assert (
         files["requirements-lint.lock"]
@@ -90,6 +101,25 @@ def test_source_package_manifest_and_exclusions(tmp_path):
             assert hashlib.sha256(archive.read("KelvinScope/" + name)).hexdigest() == expected
     with pytest.raises(FileExistsError):
         build(target)
+
+
+def test_source_package_collects_public_tests(tmp_path):
+    target, _, _ = build(tmp_path / "source.zip")
+    with zipfile.ZipFile(target) as archive:
+        archive.extractall(tmp_path)
+    extracted = tmp_path / "KelvinScope"
+    result = subprocess.run(
+        [sys.executable, "-B", "-X", "utf8", "-m", "pytest", "--collect-only", "-q"],
+        cwd=extracted,
+        env={**os.environ, "PYTHONPATH": str(extracted / "src"), "PYTEST_ADDOPTS": ""},
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf8",
+    )
+    assert result.returncode == 0, result.stdout[-4000:]
+    assert "tests/unit/" in result.stdout
+    assert "tests/integration/test_fem_projects.py::" in result.stdout
 
 
 def test_source_package_requires_declared_files(tmp_path):

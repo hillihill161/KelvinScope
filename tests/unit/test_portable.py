@@ -13,6 +13,7 @@ from kelvinscope.api import analyze
 from kelvinscope.parser import read_project
 from kelvinscope.proof import digest as proof_digest
 from portable import launcher
+from tools import build_portable
 from tools.build_portable import (
     PREFIX,
     add_file,
@@ -137,3 +138,79 @@ def test_portable_preserves_proof_bound_eprj3_and_strips_unbound(tmp_path):
     assert fake_entry.resolve() not in bound_fake
     stripped = json.loads(example_file_bytes(fake_entry, bound_fake).decode("utf8"))
     assert not ({"owner_uuid", "creator_uuid", "modifier_uuid"} & stripped.keys())
+
+
+def test_built_portable_cmd_entries_are_manifested_and_runs_is_exempt(
+    tmp_path, monkeypatch
+):
+    # 用固定摘要的最小输入构造真实 build_portable.build 产物，避免单测下载运行时。
+    project_root = tmp_path / "project"
+    for relative in ("portable", "examples", "docs", "tools"):
+        (project_root / relative).mkdir(parents=True, exist_ok=True)
+    (project_root / "portable/launcher.py").write_bytes(
+        (Path(__file__).resolve().parents[2] / "portable/launcher.py").read_bytes()
+    )
+    (project_root / "portable/requirements-runtime.lock").write_bytes(b"runtime\n")
+    (project_root / "portable/THIRD-PARTY-NOTICES.md").write_bytes(b"notices\n")
+    (project_root / "tools/public_demo.py").write_bytes(b"def run(*args): pass\n")
+    (project_root / "LICENSE").write_bytes(b"license\n")
+    (project_root / "docs/桌面使用说明.md").write_bytes(b"desktop\n")
+    (project_root / "docs/批量核验.md").write_bytes(b"batch\n")
+    monkeypatch.setattr(build_portable, "ROOT", project_root)
+
+    cache = tmp_path / "cache"
+    wheelhouse = tmp_path / "wheelhouse"
+    cache.mkdir()
+    wheelhouse.mkdir()
+
+    runtime_name = "runtime.zip"
+    runtime_path = cache / runtime_name
+    with zipfile.ZipFile(runtime_path, "w") as runtime:
+        runtime.writestr("python.exe", b"python")
+    monkeypatch.setattr(
+        build_portable,
+        "RUNTIME",
+        {runtime_name: hashlib.sha256(runtime_path.read_bytes()).hexdigest()},
+    )
+
+    wheel_tops = {
+        "shiboken6.whl": "shiboken6",
+        "pyside6_essentials.whl": "PySide6",
+        "numpy.whl": "numpy",
+        "scipy.whl": "scipy",
+        "shapely.whl": "shapely",
+    }
+    wheel_hashes = {}
+    for filename, top in wheel_tops.items():
+        path = wheelhouse / filename
+        with zipfile.ZipFile(path, "w") as wheel:
+            wheel.writestr(f"{top}/stub.py", b"pass\n")
+        wheel_hashes[filename] = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(build_portable, "WHEELS", wheel_hashes)
+
+    project_wheel = tmp_path / (
+        f"kelvinscope-{build_portable.VERSION}-py3-none-any.whl"
+    )
+    with zipfile.ZipFile(project_wheel, "w") as wheel:
+        wheel.writestr("kelvinscope/__init__.py", b"__version__ = 'test'\n")
+        wheel.writestr(
+            f"kelvinscope-{build_portable.VERSION}.dist-info/METADATA", b"metadata\n"
+        )
+
+    target = tmp_path / "portable.zip"
+    build_portable.build(target, cache, wheelhouse, project_wheel)
+    extracted = tmp_path / "extracted"
+    with zipfile.ZipFile(target) as archive:
+        archive.extractall(extracted)
+    package_root = extracted / PREFIX.rstrip("/")
+    manifest = json.loads((package_root / "manifest.sha256.json").read_text("utf8"))
+    command_files = {path.name for path in package_root.glob("*.cmd")}
+    assert command_files == {"KelvinScope.cmd", "RUN-DEMO.cmd", "RUN-CLI.cmd", "SELF-TEST.cmd"}
+    assert command_files <= manifest.keys()
+
+    runs_file = package_root / "runs/runtime-state.json"
+    runs_file.parent.mkdir()
+    runs_file.write_text("runtime state", encoding="utf8")
+    monkeypatch.setattr(launcher, "ROOT", package_root)
+    assert launcher.verify() == len(manifest)
+    assert "runs/runtime-state.json" not in manifest

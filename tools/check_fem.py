@@ -15,12 +15,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 
 from kelvinscope.api import analyze
+from kelvinscope.cam import compare, drills, gerber
 from tools.paths import private_root
-
-if __package__:
-    from .compare import compare, drills, gerber
-else:
-    from compare import compare, drills, gerber
 
 ROOT = Path(__file__).resolve().parents[1]
 DEST = private_root() / "KelvinScope/outputs/fem"

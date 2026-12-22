@@ -1,4 +1,4 @@
-"""从显式目录与文件类型白名单创建源码候选包。"""
+"""从显式文件白名单创建源码候选包。"""
 
 import argparse
 import hashlib
@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = (
+_ROOT_FILES = (
     "LICENSE",
     "README.md",
     "KelvinScope.cmd",
@@ -28,11 +28,37 @@ FILES = (
     "tools/LICENSE.APACHE",
     ".github/workflows/ci.yml",
 )
+
+# `tools/` 中保留了历史脚本、私板复核脚本和浏览器临时工具。
+# 发布清单必须逐项列出公开复现、CI、公开演示及公开测试实际使用的文件，
+# 不能用扩展名递归扫描把这些文件重新带入源码包。
+TOOLS_FILES = (
+    "tools/__init__.py",
+    "tools/benchmark.py",
+    "tools/benchmark_cases.json",
+    "tools/benchmark_schema.json",
+    "tools/build_portable.py",
+    "tools/build_source.py",
+    "tools/check_comparison_ui.py",
+    "tools/check_fem.py",
+    "tools/check_optimization.py",
+    "tools/check_response.py",
+    "tools/contact_sensitivity.py",
+    "tools/dc_overview.html",
+    "tools/editor.js",
+    "tools/editor.py",
+    "tools/fem_overview.html",
+    "tools/make_revision_example.py",
+    "tools/paths.py",
+    "tools/public_demo.py",
+    "tools/public_fixtures.py",
+    "tools/verify_pours.py",
+)
+FILES = (*_ROOT_FILES, *TOOLS_FILES)
 TREES = {
     "src/kelvinscope": {".py", ".html", ".js"},
     "tests/unit": {".py"},
     "tests/integration": {".py"},
-    "tools": {".py", ".js", ".html", ".json"},
     "examples": {".json", ".eprj3", ".epcb2", ".esch2", ".ecfg", ".epan2", ".md"},
 }
 
