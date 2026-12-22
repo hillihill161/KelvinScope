@@ -34,6 +34,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import field
 from .editor import select_pad
+from .style import theme_tokens
 
 MODES = [
     "PCB 原始布局",
@@ -57,8 +58,6 @@ GOLD = "#ffd16c"
 BLUE = "#62afff"
 RED = "#ff737d"
 GREEN = "#5ae699"
-FG = "#d7e6f3"
-BG = "#0c141e"
 
 
 def geometry(obj):
@@ -87,22 +86,60 @@ def line(p, a, b, color):
 
 
 def dot(p, xy, c, r=5):
-    p.setPen(pen("#101922", 1.3))
+    p.setPen(pen(theme_tokens()["canvas_bg"], 1.3))
     p.setBrush(QColor(c))
     p.drawEllipse(xy, float(r), float(r))
 
 
-def tag(p, pt, text, color=FG):
+def _card(p, rect, radius=5):
+    colors = theme_tokens()
+    p.setBrush(QColor(colors["canvas_card_bg"]))
+    p.setPen(pen(colors["canvas_card_border"]))
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+    p.setPen(QColor(colors["canvas_text"]))
+
+
+def tag(p, pt, text, color=None):
     w = p.fontMetrics().horizontalAdvance(text) + 14
+    h = max(22, p.fontMetrics().height() + 6)
     x = max(3, min(pt.x(), p.viewport().width() - w - 4))
-    y = max(4, min(pt.y(), p.viewport().height() - 26))
-    rect = QRectF(x, y, w, 22)
-    p.setBrush(QColor("#ed101e2c"))
-    p.setPen(pen("#40556b"))
-    p.drawRoundedRect(rect, 4, 4)
-    p.setPen(QColor(color))
+    y = max(4, min(pt.y(), p.viewport().height() - h - 4))
+    rect = QRectF(x, y, w, h)
+    _card(p, rect)
+    if color:
+        p.setPen(QColor(color))
     p.drawText(rect, Qt.AlignCenter, text)
     return rect
+
+
+def _place_card(preferred, bounds, occupied):
+    """只移动屏幕上的卡片。在障碍物各边找离首选位置最近的空位。"""
+    w, h = preferred.width(), preferred.height()
+    x = min(max(preferred.x(), bounds.left()), bounds.right() - w)
+    y = min(max(preferred.y(), bounds.top()), bounds.bottom() - h)
+    rect = QRectF(x, y, w, h)
+    if not any(rect.intersects(r) for r in occupied):
+        return rect
+    xs, ys = [x], [y]
+    for r in occupied:
+        xs.extend((r.left() - w, r.right()))
+        ys.extend((r.top() - h, r.bottom()))
+    choices = (
+        QRectF(i, j, w, h)
+        for i in xs
+        if bounds.left() <= i <= bounds.right() - w
+        for j in ys
+        if bounds.top() <= j <= bounds.bottom() - h
+    )
+
+    def cost(candidate):
+        overlap = 0
+        for r in occupied:
+            common = r.intersected(candidate)
+            overlap += common.width() * common.height()
+        return overlap, (candidate.x() - x) ** 2 + (candidate.y() - y) ** 2
+
+    return min(choices, key=cost, default=rect)
 
 
 class Ready(QObject):
@@ -527,11 +564,12 @@ class Canvas(QWidget):
     def copper(self, p, t):
         m = self.mode
         board = self.board
+        colors = theme_tokens()
         window = t.inverted()[0].mapRect(QRectF(self.rect()))
         p.save()
         p.setTransform(t)
-        p.fillPath(self.outline, QColor("#142637"))
-        p.strokePath(self.outline, pen("#819bb2", 1.4))
+        p.fillPath(self.outline, QColor(colors["canvas_outline_fill"]))
+        p.strokePath(self.outline, pen(colors["canvas_outline_stroke"], 1.4))
         if self.loading or (m >= 9 and m <= 11):
             p.restore()
             return
@@ -617,14 +655,14 @@ class Canvas(QWidget):
         p.setOpacity(1)
         for v, q, r in self.paths["cuts"]:
             if r.intersects(window):
-                p.fillPath(q, QColor(BG))
-                p.strokePath(q, pen("#8495a3", 0.8))
+                p.fillPath(q, QColor(colors["canvas_bg"]))
+                p.strokePath(q, pen(colors["canvas_outline_stroke"], 0.8))
         for q in selected:
             p.fillPath(q, QColor("#7040dced"))
             p.strokePath(q, pen("#baffff", 2))
         p.restore()
         if m == 0 and not self.nets:
-            p.setPen(QColor("#f4f7fa"))
+            p.setPen(QColor(colors["canvas_text"]))
             p.setFont(QFont("Consolas", 9))
             seen = []
             shunts = {a["ref"] for a in board["shunts"]}
@@ -635,7 +673,9 @@ class Canvas(QWidget):
                     if any(r.intersects(rect) for r in seen):
                         continue
                     seen.append(rect)
-                    p.fillRect(rect.adjusted(5, 0, -5, 0), QColor("#ae0b1420"))
+                    p.fillRect(
+                        rect.adjusted(5, 0, -5, 0), QColor(colors["canvas_card_bg"])
+                    )
                     p.drawText(rect, Qt.AlignCenter, v["ref"] or "?")
         if m in (0, 1, 2):
             for v in board["vias"]:
@@ -643,7 +683,7 @@ class Canvas(QWidget):
                     self.layers.get(k, [False])[0] for k in v["layers"]
                 ):
                     pt = t.map(QPointF(*v["center_mm"]))
-                    p.setBrush(QColor(BG))
+                    p.setBrush(QColor(colors["canvas_bg"]))
                     p.setPen(
                         pen(
                             AQUA if self.selected is v else "#d7c393",
@@ -802,7 +842,7 @@ class Canvas(QWidget):
                             t.map(QPolygonF([QPointF(*x) for x in route["line_mm"]]))
                         )
 
-    def heat(self, p, t):
+    def heat(self, p, t, scale_rect):
         if not self.image:
             return
         for opacity, img in self.image:
@@ -810,6 +850,7 @@ class Canvas(QWidget):
             p.drawImage(0, 0, img)
         p.setOpacity(1)
         m = self.mode - 4
+        markers = []
         if self.parts:
             if m == 1:
                 marked = set()
@@ -834,28 +875,103 @@ class Canvas(QWidget):
                 val, xy = (max if maximum else min)(candidates, key=lambda x: x[0])
                 pt = t.map(QPointF(*xy))
                 if self.rect().contains(pt.toPoint()):
-                    dot(p, pt, RED if maximum else BLUE, 3)
-                    tag(
-                        p,
-                        pt + QPointF(8, -36 if maximum else 14),
-                        ("MAX " if maximum else "MIN ") + f"{val:.4g}",
-                    )
-        x = self.width() - 196
-        p.fillRect(x - 8, 8, 190, 58, QColor("#ec0e1926"))
-        grad = QLinearGradient(x, 0, x + 172, 0)
+                    markers.append((pt, maximum, f"{val:.4g}"))
+
+        self._field_cards(p, markers, scale_rect)
+
+    def _field_cards(self, p, markers, scale_rect):
+        bounds = QRectF(self.rect()).adjusted(8, 8, -8, -8)
+        occupied = [scale_rect.adjusted(-6, -6, 6, 6)]
+        occupied.extend(QRectF(pt.x() - 8, pt.y() - 8, 16, 16) for pt, _, _ in markers)
+        m = self.mode - 4
+        low, high = (f"{v:.4g}" for v in self.limits)
+        p.save()
+        title_font = p.font()
+        title_font.setWeight(QFont.DemiBold)
+        p.setFont(title_font)
+        title_h = p.fontMetrics().height()
+        ticks = QFont("Consolas", 9)
+        p.setFont(ticks)
+        fm = p.fontMetrics()
+        widest = max(fm.horizontalAdvance(low), fm.horizontalAdvance(high))
+        w = min(bounds.width(), max(208, 2 * widest + 48))
+        h = title_h + fm.height() + 36
+        rect = QRectF(bounds.right() - w, bounds.top(), w, h)
+        # 默认保留右上角。极值点落入色标时，先放短引线和读数，再让色标避让。
+        reserved = rect.adjusted(-5, -5, 5, 5)
+        if any(reserved.intersects(r) for r in occupied):
+            self._extrema(p, markers, bounds, occupied)
+            rect = _place_card(rect, bounds, occupied)
+        else:
+            self._extrema(p, markers, bounds, [*occupied, reserved])
+        _card(p, rect, 8)
+        title = QRectF(rect.x() + 12, rect.y() + 8, w - 24, title_h)
+        p.setFont(title_font)
+        p.drawText(title, Qt.AlignLeft | Qt.AlignVCenter, MODES[self.mode])
+        title_font.setWeight(QFont.Normal)
+        p.setFont(title_font)
+        p.drawText(title, Qt.AlignRight | Qt.AlignVCenter, field.UNITS[m])
+
+        bar = QRectF(title.left(), title.bottom() + 6, title.width(), 10)
+        grad = QLinearGradient(bar.topLeft(), bar.topRight())
         for i, c in enumerate(field.PALETTES[m]):
             grad.setColorAt(i / 4, QColor(c))
-        p.fillRect(x, 32, 172, 9, grad)
-        p.setPen(QColor(FG))
-        p.drawText(x, 25, MODES[self.mode] + "   " + field.UNITS[m])
+        p.fillRect(bar, grad)
+        p.setFont(ticks)
+        labels = QRectF(bar.left(), bar.bottom() + 4, bar.width(), fm.height())
+        p.drawText(labels, Qt.AlignLeft | Qt.AlignVCenter, low)
+        p.drawText(labels, Qt.AlignRight | Qt.AlignVCenter, high)
         if m == 2:
-            p.drawText(x + 83, 57, "0")
-        p.drawText(x, 57, f"{self.limits[0]:.4g}")
-        p.drawText(QRectF(x, 42, 172, 19), Qt.AlignRight, f"{self.limits[1]:.4g}")
+            p.drawText(labels, Qt.AlignCenter, "0")
+        p.restore()
+
+    def _extrema(self, p, markers, bounds, occupied):
+        p.save()
+        p.setFont(QFont("Consolas", 10))
+        fm = p.fontMetrics()
+        h = fm.height() + 6
+        cards = []
+        for pt, maximum, value in markers:
+            label, color = ("MAX", RED) if maximum else ("MIN", BLUE)
+            w = fm.horizontalAdvance(f"{label} {value}") + 16
+            x = pt.x() + 9 if pt.x() + 9 + w <= bounds.right() else pt.x() - 9 - w
+            preferred = QRectF(x, pt.y() + (-h - 9 if maximum else 9), w, h)
+            rect = _place_card(preferred, bounds, occupied)
+            cards.append((rect, label, color, value))
+            edge = QPointF(
+                min(max(pt.x(), rect.left()), rect.right()),
+                min(max(pt.y(), rect.top()), rect.bottom()),
+            )
+            p.setPen(pen(color, 1.3))
+            # 靠边堆叠时，长引线从卡片侧面进入，避开另一行读数。
+            if abs(edge.y() - pt.y()) > 10 and abs(edge.x() - pt.x()) > 4:
+                bend = QPointF(edge.x() - math.copysign(4, edge.x() - pt.x()), edge.y())
+                p.drawLine(pt, bend)
+                p.drawLine(bend, edge)
+            else:
+                p.drawLine(pt, edge)
+            occupied.append(rect.adjusted(-4, -4, 4, 4))
+            occupied.append(QRectF(pt, edge).normalized().adjusted(-2, -2, 2, 2))
+        for rect, label, color, value in cards:
+            _card(p, rect)
+            text = rect.adjusted(8, 0, -8, 0)
+            p.drawText(text, Qt.AlignRight | Qt.AlignVCenter, value)
+            p.setPen(QColor(color))
+            p.drawText(text, Qt.AlignLeft | Qt.AlignVCenter, label)
+        coincident = len(markers) == 2 and markers[0][0] == markers[1][0]
+        for pt, maximum, _ in markers:
+            dot(
+                p,
+                pt,
+                RED if maximum else BLUE,
+                5.5 if coincident and not maximum else 3.5,
+            )
+        p.restore()
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(BG))
+        colors = theme_tokens()
+        p.fillRect(self.rect(), QColor(colors["canvas_bg"]))
         if not self.board:
             p.end()
             return
@@ -867,6 +983,15 @@ class Canvas(QWidget):
         elif step * s < 43:
             step *= 2
         pitch = step * s
+        scale_text = f"{step:g} mm"
+        scale_y = self.height() - 18
+        fm = p.fontMetrics()
+        scale_rect = QRectF(
+            16,
+            scale_y - 8 - fm.height(),
+            max(pitch, fm.horizontalAdvance(scale_text)),
+            fm.height() + 13,
+        )
         w = self.width1()
         for side in range(2 if self.mode == 9 else 1):
             left = w * side
@@ -874,13 +999,15 @@ class Canvas(QWidget):
             p.save()
             p.setClipRect(QRectF(left, 0, w, self.height()))
             if self.grid:
-                p.setPen(pen("#1e3042", 1))
+                p.setRenderHint(QPainter.Antialiasing, False)
+                p.setPen(pen(colors["canvas_grid"]))
                 for i in range(int(w / pitch) + 1):
                     xx = int(x % pitch + i * pitch + left)
                     p.drawLine(xx, 0, xx, self.height())
                 for i in range(int(self.height() / pitch) + 1):
                     yy = int(y % pitch + i * pitch)
                     p.drawLine(0, yy, self.width(), yy)
+                p.setRenderHint(QPainter.Antialiasing, not self.panning)
             self.copper(p, t)
             p.setFont(QFont("Microsoft YaHei UI", 9))
             if self.mode in (9, 10, 11):
@@ -888,7 +1015,7 @@ class Canvas(QWidget):
             elif self.mode in (7, 8):
                 self.candidates(p, t)
             elif self.mode in (4, 5, 6):
-                self.heat(p, t)
+                self.heat(p, t, scale_rect)
             elif self.mode in (12, 13):
                 key = "current_a" if self.mode == 12 else "drop_v"
                 vs = self.host.vias()
@@ -924,7 +1051,7 @@ class Canvas(QWidget):
                 )
             p.restore()
         if self.mode == 9:
-            p.setPen(pen("#506980"))
+            p.setPen(pen(colors["canvas_card_border"]))
             p.drawLine(int(w), 0, int(w), self.height())
         msg = self.infotext
         if self.mode in (7, 8):
@@ -952,15 +1079,19 @@ class Canvas(QWidget):
                 ),
                 msg,
             )
-        yy = self.height() - 18
-        p.setPen(pen("#c9dce9", 1.5))
-        p.drawLine(16, yy, int(16 + pitch), yy)
-        for i in (16, int(pitch + 16)):
-            p.drawLine(i, yy - 4, i, yy + 4)
-        p.drawText(16, yy - 8, f"{step:g} mm")
+        ruler = pen(colors["canvas_text"], 2)
+        ruler.setCapStyle(Qt.RoundCap)
+        p.setPen(ruler)
+        p.drawLine(QPointF(16, scale_y), QPointF(16 + pitch, scale_y))
+        for xx in (16, 16 + pitch):
+            p.drawLine(QPointF(xx, scale_y - 5), QPointF(xx, scale_y + 5))
+        p.drawText(scale_rect, Qt.AlignLeft | Qt.AlignTop, scale_text)
         if self.start is not None and self.dragbox:
-            p.setPen(pen(AQUA))
-            p.setBrush(QColor("#304ad5ee"))
+            accent = QColor(colors["accent"])
+            accent.setAlpha(235)
+            p.setPen(pen(accent, 1.5))
+            accent.setAlpha(48)
+            p.setBrush(accent)
             p.drawRect(QRectF(self.start, self.end).normalized())
         self.host.scale_label.setText(f"{s:.1f} px/mm")
         p.end()

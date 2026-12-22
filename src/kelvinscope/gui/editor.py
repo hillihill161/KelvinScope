@@ -218,7 +218,7 @@ class Editor(QDialog):
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
         self.error = QLabel()
-        self.error.setStyleSheet("color:#ffbd61")
+        self.error.setObjectName("editor_warning")
         self.error.setWordWrap(True)
         layout.addWidget(self.error)
         ok = button("确认参数并应用", self.apply)

@@ -9,8 +9,9 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QProcess, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QShortcut
+from PySide6.QtGui import QAction, QActionGroup, QColor, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -43,7 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from .canvas import AQUA, BLUE, GOLD, GREEN, MODES, RED, Canvas
+from .canvas import MODES, Canvas
 from .editor import Editor, add, bar, button, table, template, validate
 from .results import Results, fill, num
 from .service import (
@@ -54,7 +55,14 @@ from .service import (
     remove_save_temp,
     write,
 )
-from .style import app_icon, icon
+from .style import (
+    app_icon,
+    apply_theme,
+    apply_window_titlebar_theme,
+    current_theme,
+    icon,
+    theme_tokens,
+)
 
 TITLE = "KelvinScope   " + __version__
 DEMO_GROUPS = (
@@ -178,11 +186,13 @@ def examples():
 
 class Window(QMainWindow, Results):
     def __init__(self, settings=None):
+        settings = settings or QSettings("KelvinScope", "Desktop")
+        apply_theme(QApplication.instance(), settings.value("ui/theme", "dark"))
         super().__init__()
         self.setWindowTitle(TITLE)
         self.setWindowIcon(app_icon())
         self.resize(1340, 780)
-        self.settings = settings or QSettings("KelvinScope", "Desktop")
+        self.settings = settings
         self.workspace = tempfile.TemporaryDirectory(
             prefix="KelvinScope-", ignore_cleanup_errors=True
         )
@@ -204,29 +214,63 @@ class Window(QMainWindow, Results):
         self.welcome()
         self.setup()
         self.actions_ui()
-        self.coords = QLabel("本地运行   ·   工程只读")
+        self.coords = QLabel()
         self.coords.setMinimumWidth(0)
         self.coords.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.statusBar().addWidget(self.coords, 1)
         self.session_status = QLabel("分析项目未保存")
+        self.session_status.setObjectName("session")
         self.session_status.setToolTip("Ctrl+S 保存当前分析项目")
         self.statusBar().addPermanentWidget(self.session_status)
         self.scale_label = QLabel("mm")
+        self.scale_label.setObjectName("scale")
         self.layer_label = QLabel("")
         self.progress = QProgressBar()
         self.progress.setFixedSize(95, 6)
         self.progress.setRange(0, 0)
         self.progress.hide()
+        self.status_dot = QLabel()
+        self.status_dot.setFixedSize(10, 10)
         self.status = QLabel("就绪")
         self.status.setMaximumWidth(430)
-        for w in (self.layer_label, self.scale_label, self.progress, self.status):
+        for w in (self.layer_label, self.scale_label, self.progress, self.status_dot, self.status):
             self.statusBar().addPermanentWidget(w)
         self.clock = QTimer(self, interval=300)
         self.clock.timeout.connect(self.tick)
         self.watcher = QFileSystemWatcher(self)
         self.watcher.fileChanged.connect(self.changed)
         self.watcher.directoryChanged.connect(self.changed)
+        self.refresh_icons()
         self.show_home()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        apply_window_titlebar_theme(self, current_theme() == "dark")
+
+    def set_theme(self, name):
+        apply_theme(QApplication.instance(), name)
+        name = current_theme()
+        self.theme_actions[name].setChecked(True)
+        self.settings.setValue("ui/theme", name)
+        self.settings.sync()
+        apply_window_titlebar_theme(self, name == "dark")
+        self.refresh_icons()
+        self.refresh_status()
+        self.refresh_report_colors()
+        if self.board:
+            self.refresh_tree_icons()
+            self.refresh_preparation_colors()
+            self.refresh_diagnostic_colors()
+            self.refresh_table_colors()
+        self.canvas.update()
+
+    def refresh_icons(self):
+        t = theme_tokens()
+        self.welcome_mark.setPixmap(icon("logo", t["icon_accent"], 44).pixmap(44, 44))
+        for btn, key in self.welcome_icons:
+            btn.setIcon(icon(key, t["icon_accent"]))
+        for action, key in self.tool_icons:
+            action.setIcon(icon(key, checkable=action.isCheckable()))
 
     def welcome(self):
         scroll = QScrollArea()
@@ -255,11 +299,11 @@ class Window(QMainWindow, Results):
         row.addWidget(space, 100)
         row.addStretch(1)
         l.addLayout(row)
-        mark = QLabel()
-        mark.setPixmap(icon("logo", AQUA, 44).pixmap(44, 44))
+        self.welcome_mark = QLabel()
+        self.welcome_icons = []
         bar(
             mid,
-            mark,
+            self.welcome_mark,
             label("KelvinScope", "title"),
             None,
             label("v" + __version__ + "    /    本地内核就绪", "accent"),
@@ -278,7 +322,7 @@ class Window(QMainWindow, Results):
             ("打开工程目录", "open", self.folder),
         ]:
             btn = button(text, fn)
-            btn.setIcon(icon(key, AQUA))
+            self.welcome_icons.append((btn, key))
             btn.setObjectName("demo")
             b.addWidget(btn)
         b.addStretch()
@@ -499,20 +543,23 @@ class Window(QMainWindow, Results):
         self.tools.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(self.tools)
         self.bound = []
+        self.tool_icons = []
         menus = [
             self.menuBar().addMenu(name)
             for name in ("文件", "工程", "分析", "视图", "示例", "帮助")
         ]
 
-        def action(m, name, fn, short="", key="", color="#abc2d6", check=False):
+        def action(m, name, fn, short="", key="", check=False):
             a = QAction(name, self)
             if short:
                 a.setShortcut(short)
             if key:
-                a.setIcon(icon(key, color))
+                self.tool_icons.append((a, key))
                 self.tools.addAction(a)
             if check:
                 a.setCheckable(True)
+                # 工具栏选中图标为白色，菜单使用原生勾选标记。
+                a.setIconVisibleInMenu(False)
             a.setToolTip(name + "   " + short)
             a.triggered.connect(lambda checked=False: fn(checked) if check else fn())
             menus[m].addAction(a)
@@ -529,15 +576,15 @@ class Window(QMainWindow, Results):
         action(0, "另存为", self.save_as, "Ctrl+Shift+S")
         action(0, "关闭工程", self.show_home, "Ctrl+W")
         self.tools.addSeparator()
-        action(1, "配置", self.edit, "Ctrl+,", "config", BLUE)
+        action(1, "配置", self.edit, "Ctrl+,", "config")
         action(1, "导入已有工况", self.import_cfg)
         action(1, "指定覆铜凭据", lambda: self.evidence("proof"))
         action(1, "从双网表识别采样链", lambda: self.evidence("nets"))
-        action(2, "分析", lambda: self.calculate("solve"), "F5", "solve", GREEN)
-        action(2, "优化", lambda: self.calculate("optimize"), "F6", "opt", AQUA)
-        action(2, "对比", self.compare_dialog, "F7", "compare", GOLD)
+        action(2, "分析", lambda: self.calculate("solve"), "F5", "solve")
+        action(2, "优化", lambda: self.calculate("optimize"), "F6", "opt")
+        action(2, "对比", self.compare_dialog, "F7", "compare")
         action(0, "导出", self.export, "Ctrl+E", "export")
-        self.stop = action(2, "取消", self.cancel, "Ctrl+Break", "stop", RED)
+        self.stop = action(2, "取消", self.cancel, "Ctrl+Break", "stop")
         self.stop.setEnabled(False)
         self.tools.addSeparator()
         action(3, "全板", lambda: self.canvas.fit(), "F", "fit")
@@ -563,6 +610,17 @@ class Window(QMainWindow, Results):
             )
             self.tools.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonIconOnly)
         action(3, "恢复布局", self.reset_layout, "Ctrl+0")
+        menus[3].addSeparator()
+        self.theme_group = QActionGroup(self)
+        self.theme_group.setExclusive(True)
+        self.theme_actions = {}
+        for key, title in (("dark", "深色工业主题"), ("light", "浅色仪器主题")):
+            act = menus[3].addAction(title)
+            self.theme_group.addAction(act)
+            act.setCheckable(True)
+            act.setChecked(key == current_theme())
+            act.triggered.connect(lambda checked=False, key=key: self.set_theme(key))
+            self.theme_actions[key] = act
         self.demo_menu = menus[4]
         self.demo_actions = {}
         for g_idx, (group_key, group_title) in enumerate(DEMO_GROUPS):
@@ -600,10 +658,18 @@ class Window(QMainWindow, Results):
     def help(self):
         QMessageBox.information(self, TITLE, HELP)
 
-    def note(self, text, color=AQUA):
+    def note(self, text, level="ok"):
         self.status.setText(text)
         self.status.setToolTip(text)
-        self.status.setStyleSheet("color:" + color)
+        if getattr(self, "status_level", None) != level:
+            self.status_level = level
+            self.refresh_status()
+
+    def refresh_status(self):
+        t = theme_tokens()
+        color = t["status_" + self.status_level]
+        self.status_dot.setStyleSheet(f"background:{color}; border-radius:5px; padding:0")
+        self.status.setStyleSheet("color:" + t[self.status_level + "_text"])
 
     def update_save_status(self):
         if self.session_path:
@@ -645,7 +711,7 @@ class Window(QMainWindow, Results):
         if choice == "discard":
             self.cancel()
             if self.process or self.cancel_pending:
-                self.note("正在等待任务退出 · 当前工作仍保留", GOLD)
+                self.note("正在等待任务退出 · 当前工作仍保留", "warn")
                 return False
             self.dirty = False
             self.update_save_status()
@@ -655,7 +721,7 @@ class Window(QMainWindow, Results):
             self.cancel()
             if self.process or self.cancel_pending:
                 self.pending_action = None
-                self.note("正在等待任务退出 · 保存未启动", GOLD)
+                self.note("正在等待任务退出 · 保存未启动", "warn")
                 return False
         if not self.save():
             self.pending_action = None
@@ -699,7 +765,7 @@ class Window(QMainWindow, Results):
     def _show_home(self):
         self.cancel()
         if self.process or self.cancel_pending:
-            self.note("正在等待任务退出 · 当前工作仍保留", GOLD)
+            self.note("正在等待任务退出 · 当前工作仍保留", "warn")
             return
         self.watch([])
         self.catalog = None
@@ -724,7 +790,7 @@ class Window(QMainWindow, Results):
         self.setWindowTitle(TITLE)
         self.update_save_status()
         self.tools.setVisible(False)
-        self.coords.setText("本地运行   ·   工程只读")
+        self.coords.setText("本地运行   |   工程只读")
         self.note("就绪")
         for a in self.bound:
             a.setEnabled(False)
@@ -850,17 +916,17 @@ class Window(QMainWindow, Results):
 
     def start(self, kind, s=None, target=""):
         if self.cancel_pending:
-            self.note("正在等待任务进程退出", GOLD)
+            self.note("正在等待任务进程退出", "warn")
             return False
         if self.process and kind not in ("open", "restore"):
-            self.note("任务进行中 · 请等待完成或先取消", GOLD)
+            self.note("任务进行中 · 请等待完成或先取消", "warn")
             return False
         if (
             kind == "export"
             and 4 <= self.canvas.mode <= 6
             and (self.canvas.timer.isActive() or self.canvas.pool.activeThreadCount())
         ):
-            self.note("场图正在刷新 · 绘制完成后再导出", GOLD)
+            self.note("场图正在刷新 · 绘制完成后再导出", "warn")
             return False
         self.cancel()
         if self.process:
@@ -964,7 +1030,7 @@ class Window(QMainWindow, Results):
         sec = f"{time.perf_counter() - self.started:.1f}"
         self.tasks.item(self.taskrow, 2).setText(sec)
         self.tasks.item(self.taskrow, 3).setText(self.latest)
-        self.note(f"{TASK[self.job]}   {sec} s    {self.latest[:40]}", GOLD)
+        self.note(f"{TASK[self.job]}   {sec} s    {self.latest[:40]}", "warn")
 
     def idle(self, message):
         self.tick()
@@ -993,7 +1059,7 @@ class Window(QMainWindow, Results):
                 self.cancel_pending = True
                 self.stop.setEnabled(False)
                 p.finished.connect(lambda *_: self.finish_cancelled(p, "", None))
-                self.note("已请求取消 · 等待当前 EDA 调用返回并关闭隔离会话", GOLD)
+                self.note("已请求取消 · 等待当前 EDA 调用返回并关闭隔离会话", "warn")
                 return
             p.kill()
             finished = p.waitForFinished(3000)
@@ -1005,13 +1071,13 @@ class Window(QMainWindow, Results):
                 p.finished.connect(
                     lambda *_: self.finish_cancelled(p, save_target, save_root)
                 )
-                self.note("任务已终止请求 · 等待子进程退出", GOLD)
+                self.note("任务已终止请求 · 等待子进程退出", "warn")
                 return
             if save_target and save_root:
                 remove_save_temp(save_target, save_root)
             self.idle("已取消")
             self.remove_owned_root(self.current)
-            self.note("任务已取消 · 保留上次有效内容", GOLD)
+            self.note("任务已取消 · 保留上次有效内容", "warn")
 
     def finish_cancelled(self, process, save_target, save_root):
         if self.process is not process:
@@ -1021,7 +1087,7 @@ class Window(QMainWindow, Results):
         root = self.current
         self.idle("已取消")
         self.remove_owned_root(root)
-        self.note("任务已取消 · 保留上次有效内容", GOLD)
+        self.note("任务已取消 · 保留上次有效内容", "warn")
         if self.close_after_cancel:
             self.close_after_cancel = False
             QTimer.singleShot(0, self.close)
@@ -1046,10 +1112,13 @@ class Window(QMainWindow, Results):
             if kind in ("probe", "revalidate"):
                 if kind == "probe":
                     self.revalidate_probe = result["probe"]
-                    self.note(self.revalidate_probe["reason"], AQUA if self.revalidate_probe["available"] else GOLD)
+                    self.note(
+                        self.revalidate_probe["reason"],
+                        self.readiness_level if self.revalidate_probe["available"] else "warn",
+                    )
                 else:
                     self.delivery = result["delivery"]
-                    self.note("复验通过 · 在分析准备中载入已复验副本与凭据", GREEN)
+                    self.note("复验通过 · 在分析准备中载入已复验副本与凭据", "ok")
                     self.bottom.show()
                     self.bottom.setCurrentWidget(self.preparation)
                 self.remove_owned_root(root)
@@ -1100,12 +1169,12 @@ class Window(QMainWindow, Results):
                 if s.get("stale"):
                     self.note(
                         "结果待复核 · 保存将另存配置，历史结果保留在原文件",
-                        GOLD,
+                        "warn",
                     )
                 elif s.get("migration_pending"):
                     self.note(
                         "旧版会话已载入 · Ctrl+S 将另存为新版，保留原文件",
-                        GOLD,
+                        "warn",
                     )
                 if kind == "open" and "demo" in s and self.readiness["status"] == "可继续计算":
                     self.calculate("solve")
@@ -1143,7 +1212,7 @@ class Window(QMainWindow, Results):
                     if action:
                         action()
                         return
-                self.note("已完成 · " + self.target, GREEN)
+                self.note("已完成 · " + self.target)
                 self.log.appendPlainText("已保存 " + self.target)
         except (
             OSError,
@@ -1165,7 +1234,7 @@ class Window(QMainWindow, Results):
                 self.revalidate_probe = {"available": False, "reason": f"探测失败 · {e}"}
                 self.refresh_preparation()
                 self.remove_owned_root(root)
-                self.note(self.revalidate_probe["reason"], GOLD)
+                self.note(self.revalidate_probe["reason"], "err")
                 return
             if self.board and kind in NAMES:
                 self.calculation_failure = str(e)
@@ -1195,7 +1264,7 @@ class Window(QMainWindow, Results):
                     "JSON (*.json)",
                 )[0]
             if not value:
-                self.note("恢复已取消 · 当前工作区与分析项目均保留", GOLD)
+                self.note("恢复已取消 · 当前工作区与分析项目均保留", "warn")
                 self.remove_owned_root(root)
                 return
             changes[key] = value
@@ -1248,7 +1317,7 @@ class Window(QMainWindow, Results):
         self.state["save_copy_required"] = True
         self.discard()
         self.mark_dirty()
-        self.note("结果已失效 · 输入发生变化，请重新打开工程", RED)
+        self.note("结果已失效 · 输入发生变化，请重新打开工程", "err")
 
     def bind(self, i):
         backfill_started = time.perf_counter()
@@ -1292,14 +1361,14 @@ class Window(QMainWindow, Results):
             + "\n双击适应全板，Shift 拖动框选。",
             0,
         )
-        self.coords.setText("本地运行   ·   工程只读")
+        self.coords.setText("本地运行   |   工程只读")
         self.layers.blockSignals(True)
         self.layers.clear()
         for k, (_, color, _) in self.canvas.layers.items():
             self.layers.addItem(f"L{k}      " + ({1: "顶层", 2: "底层"}.get(k, "内层")))
             item = self.layers.item(self.layers.count() - 1)
             item.setCheckState(Qt.Checked)
-            item.setForeground(QColor(color))
+            item.setData(Qt.DecorationRole, QColor(color))
         self.layers.blockSignals(False)
         self.layers.setCurrentRow(0)
         self.layer_check()
@@ -1327,7 +1396,7 @@ class Window(QMainWindow, Results):
         self.diags()
         self.refresh()
         self.watch_inputs()
-        self.note("分析准备 · " + self.readiness["status"], self.readiness_color)
+        self.note("分析准备 · " + self.readiness["status"], self.readiness_level)
         self.log.appendPlainText(
             f"主线程数据回填完成 · {time.perf_counter() - backfill_started:.3f} s"
         )
@@ -1385,7 +1454,7 @@ class Window(QMainWindow, Results):
             for j, v in enumerate(cv.layers.values()):
                 item = self.layers.item(j)
                 item.setCheckState(Qt.Checked if v[0] else Qt.Unchecked)
-                item.setForeground(QColor(v[1]))
+                item.setData(Qt.DecorationRole, QColor(v[1]))
             self.layers.blockSignals(False)
             self.layer_check()
             cv.view = tuple(ui["view"])
@@ -1397,12 +1466,12 @@ class Window(QMainWindow, Results):
         if not values:
             return
         if self.readiness["status"] != "可继续计算":
-            self.note("分析准备 · " + self.readiness["status"], self.readiness_color)
+            self.note("分析准备 · " + self.readiness["status"], self.readiness_level)
             return
         status = values.get("solve", {}).get("status")
         self.note(
             "已通过验证 · 解析参考" if status == "verified" else "计算完成 · 有条件通过",
-            GREEN,
+            "ok",
         )
 
     def refresh(self):
@@ -1465,13 +1534,10 @@ class Window(QMainWindow, Results):
         # 来源摘要属于运行时状态。保存时由 service.save 转入 session.2.provenance。
         s["source_summary"] = self.readiness["source_summary"]
         overall = self.readiness["status"]
-        self.readiness_color = {"已阻断": RED, "需确认": GOLD, "可继续计算": GREEN}[
+        self.readiness_level = {"已阻断": "err", "需确认": "warn", "可继续计算": "ok"}[
             overall
         ]
         self.bottom.setTabText(self.preparation_tab, "分析准备 · " + overall)
-        self.bottom.tabBar().setTabTextColor(
-            self.preparation_tab, QColor(self.readiness_color)
-        )
         rows = self.readiness["items"]
         self.preparation.clearSpans()
         if self.readiness["needs_revalidation"]:
@@ -1494,16 +1560,7 @@ class Window(QMainWindow, Results):
                 for r in rows
             ],
         )
-        for i, row in enumerate(rows):
-            color = {"BLOCKED": RED, "NEEDS_REVIEW": GOLD, "PASS": GREEN}[row["status"]]
-            if item := row.get("source_item"):
-                if not item["applicable"]:
-                    color = "#94a7bb"
-                elif item["source"] == "assumption":
-                    color = GOLD
-                elif item["source"] == "user":
-                    color = AQUA
-            self.preparation.item(i, 0).setForeground(QColor(color))
+        self.refresh_preparation_colors()
         for i, width in enumerate((125, 170, 395, 250)):
             self.preparation.setColumnWidth(i, width)
         self.preparation.resizeRowsToContents()
@@ -1515,6 +1572,20 @@ class Window(QMainWindow, Results):
             self.revalidation_controls()
         else:
             self.revalidate_button = self.probe_button = self.load_copy_button = None
+
+    def refresh_preparation_colors(self):
+        t = theme_tokens()
+        keys = {"BLOCKED": "err_text", "NEEDS_REVIEW": "warn_text", "PASS": "ok_text"}
+        for i, row in enumerate(self.readiness["items"]):
+            key = keys[row["status"]]
+            if item := row.get("source_item"):
+                if not item["applicable"]:
+                    key = "text_muted"
+                elif item["source"] == "assumption":
+                    key = "warn_text"
+                elif item["source"] == "user":
+                    key = "accent_ink"
+            self.preparation.item(i, 0).setForeground(QColor(t[key]))
 
     def can_probe(self):
         return (
@@ -1594,14 +1665,14 @@ class Window(QMainWindow, Results):
 
         def group(name, key, items, symbol):
             parent = QTreeWidgetItem(self.tree, [f"{name}    {len(items)}"])
-            parent.setIcon(0, icon(symbol, AQUA))
+            parent.setData(0, Qt.UserRole + 1, symbol)
             for i, item in enumerate(items):
                 row = QTreeWidgetItem(parent, [item])
                 row.setData(0, Qt.UserRole, (key, i))
                 row.setToolTip(0, item)
             parent.setExpanded(key != "case")
 
-        group("电路板", "pcb", [a["name"] for a in self.catalog["boards"]], "chip")
+        group("电路板", "pcb", [a["name"] for a in self.catalog["boards"]], "board")
         group(
             "分流候选",
             "shunt",
@@ -1609,21 +1680,30 @@ class Window(QMainWindow, Results):
                 str(a["ref"]) + "    " + num(a.get("resistance_ohm"), 1000) + " mΩ"
                 for a in b["shunts"]
             ],
-            "opt",
+            "shunt",
         )
         group(
             "采样通道",
             "ch",
             [x["name"] for x in self.state["config"].get("channels", [])],
-            "chart",
+            "wave",
         )
         group(
             "测试工况",
             "case",
             [self.case.itemText(i) for i in range(self.case.count())],
-            "config",
+            "cases",
         )
-        group("分析结果", "result", [NAMES[k] for k in self.results], "stack")
+        group("分析结果", "result", [NAMES[k] for k in self.results], "results")
+        self.refresh_tree_icons()
+
+    def refresh_tree_icons(self):
+        t = theme_tokens()
+        for i in range(self.tree.topLevelItemCount()):
+            parent = self.tree.topLevelItem(i)
+            symbol = parent.data(0, Qt.UserRole + 1)
+            key = "icon_accent" if symbol in ("board", "results") else "icon"
+            parent.setIcon(0, icon(symbol, t[key]))
 
     def tree_click(self, item, col):
         if not (data := item.data(0, Qt.UserRole)):
@@ -1676,7 +1756,7 @@ class Window(QMainWindow, Results):
             self.properties[0].clear()
             self.dirs.pop("solve")
             self.update_tree()
-            self.note("接触假设已切换 · 请重算场量", GOLD)
+            self.note("接触假设已切换 · 请重算场量", "warn")
         if self.sender() is self.contact:
             self.refresh_preparation()
         self.show_values()
@@ -1701,7 +1781,7 @@ class Window(QMainWindow, Results):
     def range_dialog(self):
         cv = self.canvas
         if not 4 <= cv.mode <= 6:
-            self.note("选择电位、密度或误差贡献后调整色标", GOLD)
+            self.note("选择电位、密度或误差贡献后调整色标", "warn")
             return
         text, ok = QInputDialog.getText(
             self,
@@ -1725,7 +1805,7 @@ class Window(QMainWindow, Results):
                 cv.manual = None
             cv.invalidate()
         except ValueError:
-            self.note("范围无效 · 贡献需以零为中心，例如 -1, 1", RED)
+            self.note("范围无效 · 贡献需以零为中心，例如 -1, 1", "err")
 
     def layer_check(self, *_):
         for i, v in enumerate(self.canvas.layers.values()):
@@ -1755,7 +1835,7 @@ class Window(QMainWindow, Results):
         c = QColorDialog.getColor(QColor(v[1]), self)
         if c.isValid():
             v[1] = c.name()
-            self.layers.item(i).setForeground(c)
+            self.layers.item(i).setData(Qt.DecorationRole, c)
             self.canvas.update()
 
     def solo(self, only):
@@ -1846,12 +1926,13 @@ class Window(QMainWindow, Results):
                 for v in self.filtered
             ],
         )
+        self.refresh_diagnostic_colors()
+
+    def refresh_diagnostic_colors(self):
+        t = theme_tokens()
         for i, v in enumerate(self.filtered):
-            self.diag.item(i, 0).setForeground(
-                QColor(
-                    {"error": RED, "warning": GOLD, "info": AQUA}.get(v["level"], BLUE)
-                )
-            )
+            key = {"error": "err_text", "warning": "warn_text"}.get(v["level"], "text_muted")
+            self.diag.item(i, 0).setForeground(QColor(t[key]))
 
     def locate_error(self, i, j):
         self.locate_diagnostic(self.filtered[i])
@@ -1889,7 +1970,7 @@ class Window(QMainWindow, Results):
 
     def fail(self, message):
         self.last_error = message or "任务失败，请查看日志"
-        self.note("输入错误或计算阻断 · " + message[:80], RED)
+        self.note("输入错误或计算阻断 · " + message[:80], "err")
         self.log.appendPlainText(message)
         if self.board:
             self.state["diagnostics"].insert(
@@ -1918,7 +1999,7 @@ class Window(QMainWindow, Results):
         self.mode.setCurrentIndex(0)
         self.canvas.invalidate()
         self.refresh()
-        self.note("结果已失效 · 请重新计算", GOLD)
+        self.note("结果已失效 · 请重新计算", "warn")
 
     def configure(self, c, source, confirmed=True):
         if c.get("pcb") not in (self.board["uuid"], self.board["name"]):
@@ -1937,11 +2018,11 @@ class Window(QMainWindow, Results):
         self.mark_dirty()
         self.right.setCurrentIndex(1)
         if self.readiness["status"] != "可继续计算":
-            self.note("分析准备 · " + self.readiness["status"], self.readiness_color)
+            self.note("分析准备 · " + self.readiness["status"], self.readiness_level)
             self.bottom.show()
             self.bottom.setCurrentWidget(self.preparation)
         elif confirmed and not had_results:
-            self.note("参数已确认 · 未计算", AQUA)
+            self.note("参数已确认 · 未计算")
 
     def edit(self):
         if self.editor:
@@ -1999,7 +2080,7 @@ class Window(QMainWindow, Results):
         if self.board["blocked"]:
             self.bottom.show()
             self.bottom.setCurrentWidget(self.preparation)
-            self.note("计算阻断 · 先处理几何或连通诊断", RED)
+            self.note("计算阻断 · 先处理几何或连通诊断", "err")
             return
         c = self.state["config"]
         if not self.state.get("confirmed", "demo" in self.state):
@@ -2129,7 +2210,7 @@ class Window(QMainWindow, Results):
         destination = Path(path).resolve()
         current = Path(self.session_path).resolve() if self.session_path else None
         if new_only and destination.exists():
-            self.note("请使用新文件名，原会话和历史结果已保留", GOLD)
+            self.note("请使用新文件名，原会话和历史结果已保留", "warn")
             return False
         if destination.exists() and destination != current:
             answer = QMessageBox.question(

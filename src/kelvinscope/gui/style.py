@@ -1,15 +1,110 @@
 """Qt Fusion 配色与内置线性图标。"""
 
 import sys
+from string import Template
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QApplication
 
 APP_USER_MODEL_ID = "KelvinScope.Desktop"
 
+_CANVAS = {
+    "canvas_bg": "#14161A",
+    "canvas_grid": "#22262E",
+    "canvas_outline_fill": "#1D2027",
+    "canvas_outline_stroke": "#7A808E",
+    "canvas_card_bg": "#E817191E",
+    "canvas_card_border": "#4D515C",
+    "canvas_text": "#D8DCE4",
+}
+
+THEMES = {
+    "dark": {
+        "accent": "#E06218",
+        "accent_hover": "#EE7126",
+        "accent_border": "#B84B0E",
+        "accent_text": "#FFFFFF",
+        "window_bg": "#242426",
+        "panel_bg": "#2C2C2F",
+        "panel_alt": "#35353A",
+        "surface_bg": "#222225",
+        "surface_alt": "#28282C",
+        "border": "#46464C",
+        "border_strong": "#5E5E66",
+        "button_top": "#3E3E44",
+        "button_bot": "#313136",
+        "button_hover": "#4A4A52",
+        "text": "#EAEAEF",
+        "text_muted": "#A4A6AE",
+        "text_disabled": "#6E7078",
+        "icon": "#D4D6DE",
+        "icon_accent": "#E8722A",
+        "selection_bg": "#4C3322",
+        "selection_text": "#FFFFFF",
+        "readout_bg": "#151517",
+        "readout_border": "#585860",
+        "readout_label": "#AEAFB8",
+        "readout_value": "#FFFFFF",
+        "status_ok": "#4CD964",
+        "status_warn": "#F5A623",
+        "status_err": "#FF5E63",
+        "warn_bg": "#4D3D1E",
+        "err_bg": "#542824",
+        "accent_ink": "#FF944E",
+        "ok_text": "#4CD964",
+        "warn_text": "#F5A623",
+        "err_text": "#FF9194",
+        **_CANVAS,
+    },
+    "light": {
+        "accent": "#DE5E14",
+        "accent_hover": "#EC6E22",
+        "accent_border": "#B54A0C",
+        "accent_text": "#FFFFFF",
+        "window_bg": "#DFDFDC",
+        "panel_bg": "#ECECE9",
+        "panel_alt": "#E1E1DC",
+        "surface_bg": "#F7F7F5",
+        "surface_alt": "#EFEFEC",
+        "border": "#B9B9B2",
+        "border_strong": "#999991",
+        "button_top": "#F5F5F2",
+        "button_bot": "#E0E0DB",
+        "button_hover": "#EBEBE6",
+        "text": "#1E2022",
+        "text_muted": "#5B5D63",
+        "text_disabled": "#9A9B9F",
+        "icon": "#2E3035",
+        "icon_accent": "#D95B12",
+        "selection_bg": "#F6DEC8",
+        "selection_text": "#1E2022",
+        "readout_bg": "#261F18",
+        "readout_border": "#4B3F33",
+        "readout_label": "#D9C6AB",
+        "readout_value": "#FFB347",
+        "status_ok": "#249E3D",
+        "status_warn": "#C77700",
+        "status_err": "#CF3034",
+        "warn_bg": "#FFF2CC",
+        "err_bg": "#FDE2E1",
+        "accent_ink": "#A33B06",
+        "ok_text": "#176D2D",
+        "warn_text": "#854900",
+        "err_text": "#AE2429",
+        **_CANVAS,
+    },
+}
+
 SYMBOLS = {
     "logo": "M4 4v16M20 4l-8 8 8 8M4 12h8M9 4v4M9 16v4",
+    "board": "M3 3h18v18H3zM7 3v5h4l3 3h7M3 15h6l4-4M15 21v-5h2M17 6h.5M7 18h.5",
+    "shunt": "M2 12h4m12 0h4M6 9h12v6H6zM6 9V5h3m9 10v4h-3",
+    "wave": "M2 12h4l3-9 5 18 3-9h5",
+    "cases": "M9 5H4v16h16V5h-5M9 3h6v4H9zM8 12h1m3 0h4m-8 5h1m3 0h4",
+    "results": "M3 3v18h18M8 17v-5m5 5V6m5 11V9",
+    "dot": "M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
     "open": "M2 19V5h7l3 3h9v3M2 19l4-8h16l-4 8z",
     "save": "M4 3h13l4 4v14H3V3zM7 3v6h10V3M7 21v-8h10v8",
     "solve": "M6 3v18l15-9z",
@@ -30,7 +125,18 @@ SYMBOLS = {
 }
 
 
-def icon(name, color="#9fb9cd", size=22):
+def current_theme():
+    app = QApplication.instance()
+    return (app and app.property("kelvinscopeTheme")) or "dark"
+
+
+def theme_tokens(name=None):
+    if name is None:
+        name = current_theme()
+    return THEMES[name] if name in ("dark", "light") else THEMES["dark"]
+
+
+def _symbol_pixmap(name, color, size):
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{SYMBOLS[name]}" stroke="{color}" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/></svg>'
     pix = QPixmap(size * 2, size * 2)
     pix.fill(Qt.transparent)
@@ -38,15 +144,28 @@ def icon(name, color="#9fb9cd", size=22):
     QSvgRenderer(svg.encode()).render(painter)
     painter.end()
     pix.setDevicePixelRatio(2)
-    return QIcon(pix)
+    return pix
+
+
+def icon(name, color=None, size=22, *, checkable=False):
+    t = theme_tokens()
+    result = QIcon(_symbol_pixmap(name, color or t["icon"], size))
+    if checkable:
+        result.addPixmap(
+            _symbol_pixmap(name, t["accent_text"], size), QIcon.Normal, QIcon.On
+        )
+    return result
 
 
 def app_icon():
+    t = THEMES["dark"]
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<rect x="2" y="2" width="60" height="60" rx="14" fill="#0f1d2c" stroke="#2c5c6e" stroke-width="2.5"/>'
+        f'<rect x="2" y="2" width="60" height="60" rx="13" fill="{t["window_bg"]}" '
+        f'stroke="{t["border_strong"]}" stroke-width="2"/>'
         f'<g transform="translate(12 12) scale(1.6667)"><path d="{SYMBOLS["logo"]}" '
-        'stroke="#54e7db" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1"/></g>'
+        f'stroke="{t["accent"]}" fill="none" stroke-linecap="round" '
+        'stroke-linejoin="round" stroke-width="2.2"/></g>'
         "</svg>"
     ).encode()
     renderer = QSvgRenderer(svg)
@@ -73,67 +192,145 @@ def set_windows_app_id(app_id=APP_USER_MODEL_ID):
         pass
 
 
-def theme(app):
-    app.setStyle("Fusion")
+def apply_window_titlebar_theme(window, dark: bool):
+    """保留原生窗口边框。老版 Windows 10 使用属性 19。"""
+    if sys.platform != "win32" or QApplication.platformName() != "windows":
+        return
+    import ctypes
+
+    try:
+        hwnd = ctypes.c_void_p(int(window.winId()))
+        value = ctypes.c_int(dark)
+        setter = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        for attribute in (20, 19):
+            if setter(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)) == 0:
+                break
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError, ctypes.ArgumentError):
+        pass
+
+
+def apply_theme(app, name="dark"):
+    if name not in ("dark", "light"):
+        name = "dark"
+    if app.property("kelvinscopeTheme") == name:
+        return
+    if app.property("kelvinscopeTheme") is None:
+        app.setStyle("Fusion")
+        app.setFont(QFont("Microsoft YaHei UI", 9))
+        app.setWindowIcon(app_icon())
+    app.setProperty("kelvinscopeTheme", name)
+    t = theme_tokens(name)
     pal = QPalette()
-    for role, c in {
-        "Window": "#17212c",
-        "WindowText": "#d8e5f2",
-        "Text": "#d8e5f2",
-        "ButtonText": "#d8e5f2",
-        "Base": "#111b26",
-        "AlternateBase": "#172331",
-        "Highlight": "#23506a",
-        "HighlightedText": "#f1ffff",
-        "Button": "#263849",
-        "ToolTipBase": "#213948",
-        "ToolTipText": "white",
-        "PlaceholderText": "#8ba0b4",
+    for role, key in {
+        "Window": "window_bg",
+        "WindowText": "text",
+        "Text": "text",
+        "ButtonText": "text",
+        "Base": "surface_bg",
+        "AlternateBase": "surface_alt",
+        "Highlight": "selection_bg",
+        "HighlightedText": "selection_text",
+        "Button": "panel_alt",
+        "ToolTipBase": "panel_alt",
+        "ToolTipText": "text",
+        "PlaceholderText": "text_muted",
+        "Accent": "accent",
+        "Link": "accent_ink",
+        "Mid": "border",
+        "Dark": "border_strong",
+        "Light": "button_top",
     }.items():
-        pal.setColor(getattr(QPalette, role), QColor(c))
+        pal.setColor(getattr(QPalette, role), QColor(t[key]))
+    for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
+        pal.setColor(QPalette.Disabled, role, QColor(t["text_disabled"]))
     app.setPalette(pal)
-    app.setFont(QFont("Microsoft YaHei UI", 9))
-    app.setWindowIcon(app_icon())
-    app.setStyleSheet("""
-    QWidget{outline:none} QMainWindow, QSplitter{background:#0b121b}
-    QSplitter::handle{background:#2b3947} QSplitter::handle:hover{background:#4cd9e1}
-    QMenuBar,QMenu,QToolBar{background:#182330;border:0} QMenuBar::item{padding:4px 10px}
-    QMenuBar::item:selected,QMenu::item:selected{background:#29506b}
-    QMenu::item{padding:6px 25px} QMenu::item:disabled{color:#73889d;background:transparent}
-    QMenu::item:disabled:selected{background:transparent}
-    QMenu::separator{height:1px;background:#2c4051;margin:4px 10px}
-    #menu_section{color:#5cded6;font-weight:600;padding:6px 14px 4px 14px;background:transparent}
-    #menu_section_muted{color:#92acbf;font-weight:600;padding:6px 14px 4px 14px;background:transparent}
-    QToolBar{border-top:1px solid #304151;padding:4px;spacing:4px;border-bottom:1px solid #304151}
-    QPushButton,QToolButton{border:1px solid #394958;background:#223141;border-radius:4px;padding:5px 9px}
-    QToolButton{border-color:transparent;background:transparent;padding:5px 7px}
-    QToolButton:checked,QPushButton:checked{background:#17485c;border-color:#327383}
-    QToolButton:hover,QPushButton:hover{background:#2b485d;border-color:#51879b}
-    QToolButton:disabled,QPushButton:disabled{color:#73889d}
-    #primary{background:#13787f;border:1px solid #269ca5;color:#fff;font-weight:600}
-    #primary:hover{background:#18959d}
-    QLineEdit,QComboBox{background:#101a26;border:1px solid #35465a;min-height:22px;padding:2px 6px;border-radius:3px}
-    QLineEdit:focus,QComboBox:focus{border-color:#52caca}
-    QTableWidget,QTreeWidget,QListWidget,QPlainTextEdit,QTextBrowser{border:none;gridline-color:#283849;selection-background-color:#22516b}
-    QTreeView::item,QListWidget::item{height:26px}
-    QTreeView::item:hover,QListWidget::item:hover{background:#234158}
-    QHeaderView::section,QTableCornerButton::section{background:#202f3f;color:#9fb5ca;border:0;border-right:1px solid #33465b;padding:5px}
-    QTabWidget::pane{border:0;background:#14202e}
-    QTabBar::tab{padding:7px 10px;background:#172332;color:#9cb0c3;border-bottom:2px solid transparent}
-    QTabBar::tab:selected{background:#1b2d3e;color:#66e2e0;border-color:#45cacc}
-    QTabBar::tab:hover{color:#fff}
-    QStatusBar{background:#152a38;padding:1px;color:#b0c5d9} QStatusBar::item{border:0}
-    QToolTip{color:white;background:#243d53;border:1px solid #40728c;padding:4px}
-    QScrollBar{background:#13202c} QScrollBar::handle{background:#42566a;border-radius:3px;min-height:22px;min-width:22px}
-    QScrollBar:vertical{width:11px} QScrollBar:horizontal{height:11px}
-    QScrollBar::add-line,QScrollBar::sub-line{border:none;height:0;width:0}
-    #welcome_scroll{background:#101a25;border:0} #welcome{background:#101a25}
-    #demo{padding:10px 13px;text-align:left;border:0;border-bottom:1px solid #2c4051;background:#182736;font-size:13px}
-    #demo:hover{background:#234155}
-    #demo_featured{padding:11px 13px;text-align:left;border:0;border-left:3px solid #38bdb5;border-bottom:1px solid #2c4051;background:#1a2d3f;font-size:13px;font-weight:600}
-    #demo_featured:hover{background:#24455b}
-    #title{font-size:32px;font-weight:600;color:#edf8ff}
-    #muted{color:#92acbf} #accent{font-weight:600;color:#5cded6} #section_muted{font-weight:600;color:#9cb4c7}
-    #strip{background:#172331} #strip QPushButton{padding:4px 6px}
-    QProgressBar{border:0;background:#172637} QProgressBar::chunk{background:#34c4bf}
-    """)
+    app.setStyleSheet(_QSS.substitute(t))
+
+
+def theme(app):
+    apply_theme(app)
+
+
+_QSS = Template("""
+QWidget { outline:none }
+QMainWindow, QSplitter, QDialog { background:$window_bg }
+QSplitter::handle { background:$border_strong }
+QSplitter::handle:hover { background:$accent }
+QMenuBar, QMenu, QToolBar { background:$panel_bg; border:0 }
+QMenuBar::item { padding:4px 10px }
+QMenu { padding:3px; border:1px solid $border_strong }
+QMenu::item { padding:6px 25px }
+QMenuBar::item:selected, QMenu::item:selected { background:$selection_bg; color:$selection_text }
+QMenu::item:disabled, QMenu::item:disabled:selected { color:$text_disabled; background:transparent }
+QMenu::separator { height:1px; background:$border; margin:4px 10px }
+#menu_section, #menu_section_muted { font-weight:600; padding:6px 14px 4px; background:transparent }
+#menu_section { color:$accent_ink }
+#menu_section_muted { color:$text_muted }
+QToolBar { border-top:1px solid $border; padding:4px; spacing:4px; border-bottom:1px solid $border }
+QToolBar::separator { width:1px; background:$border_strong; margin:4px 3px }
+
+QPushButton, QToolButton, QComboBox, QTabBar::tab {
+    border:1px solid $border_strong; border-radius:3px; padding:5px 9px;
+    background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $button_top,stop:1 $button_bot);
+    color:$text;
+}
+QToolButton { padding:5px 7px }
+QTabWidget::pane { border:1px solid $border; background:$panel_bg }
+QTabBar::tab { padding:6px 10px; margin-right:1px; border-bottom-left-radius:0; border-bottom-right-radius:0 }
+QLineEdit, QComboBox { min-height:22px; padding:2px 6px }
+QLineEdit { background:$surface_bg; border:1px solid $border_strong; border-radius:3px }
+QComboBox QAbstractItemView { border:1px solid $border_strong; background:$surface_bg }
+QToolButton:hover, QPushButton:hover, QTabBar::tab:hover, QComboBox:hover {
+    background:$button_hover; border-color:$icon;
+}
+QLineEdit:focus, QComboBox:focus { border-color:$accent }
+QPushButton:pressed, QToolButton:pressed { background:$selection_bg; border-color:$accent }
+QToolButton:checked, QPushButton:checked, QTabBar::tab:selected, #primary {
+    background:$accent; border:1px solid $accent_border; color:$accent_text; font-weight:600;
+}
+QToolButton:checked:hover, QPushButton:checked:hover, #primary:hover { background:$accent_hover }
+QToolButton:disabled, QPushButton:disabled, QComboBox:disabled, QTabBar::tab:disabled {
+    background:$panel_bg; border-color:$border; color:$text_disabled;
+}
+
+QTableWidget, QTreeWidget, QListWidget, QPlainTextEdit, QTextBrowser {
+    background:$surface_bg; alternate-background-color:$surface_alt;
+    border:1px solid $border; gridline-color:$border;
+    selection-background-color:$selection_bg; selection-color:$selection_text;
+}
+QTreeView::item, QListWidget::item { height:26px }
+QTreeView::item:hover:!selected, QListWidget::item:hover:!selected { background:$panel_alt }
+QHeaderView::section, QTableCornerButton::section {
+    background:$panel_alt; color:$text; border:0;
+    border-right:1px solid $border; border-bottom:1px solid $border; padding:5px;
+}
+QStatusBar { background:$panel_bg; padding:1px; border-top:1px solid $border }
+QStatusBar::item { border:0 }
+QStatusBar QLabel { padding:1px 4px }
+QStatusBar #session, QStatusBar #scale { border-left:1px solid $border_strong; padding-left:10px }
+QToolTip { color:$text; background:$panel_alt; border:1px solid $border_strong; padding:4px }
+QScrollBar { background:$panel_bg; border:0; margin:0 }
+QScrollBar::handle { background:$border_strong; border-radius:4px; min-height:22px; min-width:22px }
+QScrollBar::handle:hover { background:$text_muted }
+QScrollBar:vertical { width:11px }
+QScrollBar:horizontal { height:11px }
+QScrollBar::add-line, QScrollBar::sub-line { border:none; height:0; width:0 }
+QScrollBar::add-page, QScrollBar::sub-page { background:transparent }
+QProgressBar { border:0; background:$surface_bg }
+QProgressBar::chunk { background:$accent }
+
+#welcome_scroll, #welcome { background:$window_bg; border:0 }
+#demo, #demo_featured {
+    padding:9px 13px; text-align:left; border:1px solid $border;
+    background:$panel_bg; font-size:13px;
+}
+#demo_featured { padding:10px 13px; border-left:3px solid $accent; font-weight:600 }
+#demo:hover, #demo_featured:hover { background:$selection_bg; border-color:$accent }
+#title { font-size:32px; font-weight:600; color:$text }
+#muted { color:$text_muted }
+#accent { font-weight:600; color:$accent_ink }
+#section_muted { font-weight:600; color:$text_muted }
+#editor_warning { color:$warn_text }
+#strip { background:$panel_bg }
+#strip QPushButton { padding:4px 6px }
+""")

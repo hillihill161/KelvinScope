@@ -1,14 +1,65 @@
 """视图模型。零流百分比、未知量和未运行状态分开处理。"""
 
 from html import escape
+from string import Template
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QTextCursor
 from PySide6.QtWidgets import QHeaderView
 
-from ..source_display import display_items, source_details, source_label, source_preview
-from .canvas import AQUA, BLUE, RED
+from ..source_display import (
+    display_items,
+    format_source_value,
+    source_details,
+    source_label,
+    source_preview,
+)
 from .editor import ENGINES, ROLES, add, mode, select_pad
+from .style import theme_tokens
+
+_REPORT_CSS = Template("""
+h3 { color:$accent_ink; margin:4px 0 9px; }
+.muted { color:$text_muted; }
+.field { color:$text; margin:0 0 10px; }
+.screen {
+    border:1px solid $readout_border;
+    border-collapse:collapse; margin-bottom:10px;
+}
+.display { background-color:$readout_bg; }
+.label { color:$readout_label; margin:0; }
+.number, .value { font-family:Consolas, 'Cascadia Mono', monospace; }
+.number { color:$readout_value; font-size:23px; font-weight:bold; margin:3px 0 0; }
+.grid { border-collapse:collapse; }
+.key, .value { border:1px solid $border; }
+.key { color:$text_muted; background-color:$surface_alt; }
+.value { color:$text; font-size:13px; }
+""")
+
+
+def _set_report(widget, body):
+    # 只保留已转义的无配色正文，换主题时无需重新选择对象或运行分析。
+    widget.setProperty("reportBody", body)
+    widget.document().setDefaultStyleSheet(_REPORT_CSS.substitute(theme_tokens()))
+    widget.setHtml(body)
+
+
+def _reading_values(reading, actual_a):
+    err = reading.get("error_ma")
+    if err in (None, ""):
+        amps = reading.get("error_a")
+        err = None if amps in (None, "") else amps * 1000
+    pct = reading.get("relative_error_pct")
+    if pct in (None, ""):
+        ratio = reading.get("relative_error")
+        pct = None if ratio in (None, "") else ratio * 100
+    readout = None
+    if actual_a == 0:
+        pct = None
+        if err is not None:
+            readout = ("零流绝对误差", f"{err:+.6g} mA")
+    elif pct is not None:
+        readout = ("相对误差", f"{pct:+.6g}%")
+    return err, pct, readout
 
 
 def num(x, k=1):
@@ -58,29 +109,73 @@ class Results:
     def show_source(self, item):
         title = " · ".join(filter(None, (item.get("channel"), item["label"])))
         fields = []
-        for i, (key, value) in enumerate(source_details(item)):
-            color = AQUA if not i else "#deebf5"
+        for key, value in source_details(item):
             content = txt(value).replace("\n", "<br>")
             fields.append(
-                f'<p style="margin-top:10px;margin-bottom:2px;color:#9fb6cb">{txt(key)}</p>'
-                f'<p style="margin-top:0;color:{color}">{content}</p>'
+                f'<p class="muted" style="margin-bottom:2px">{txt(key)}</p>'
+                f'<p class="field">{content}</p>'
             )
-        self.properties[0].setHtml(f'<h3 style="color:{AQUA}">{txt(title)}</h3>' + "".join(fields))
+        _set_report(self.properties[0], f"<h3>{txt(title)}</h3>" + "".join(fields))
         self.right.show()
         self.right.setCurrentIndex(0)
 
-    def report(self, title, rows, desc="", page=2):
-        widget = self.properties[page]
-        widget.setHtml(
-            f'<h3 style="color:{AQUA}">{txt(title)}</h3><table width="100%" cellspacing="4">'
-            + "".join(
-                f'<tr><td style="color:#9fb6cb">{txt(k)}</td><td align="right"><b>{txt(v)}</b></td></tr>'
+    def report(self, title, rows, desc="", page=2, *, readout=None):
+        body = [f"<h3>{txt(title)}</h3>"]
+        if readout is not None:
+            label, value = readout
+            body.append(
+                '<table class="screen" width="100%" cellspacing="0" cellpadding="9">'
+                '<tr><td class="display">'
+                f'<p class="label">{txt(label)}</p>'
+                f'<p class="number" align="right">{txt(value)}</p>'
+                '</td></tr></table>'
+            )
+        if rows:
+            body.append('<table class="grid" width="100%" cellspacing="0" cellpadding="5">')
+            body.extend(
+                f'<tr><td class="key" width="46%">{txt(k)}</td>'
+                f'<td class="value" align="right">{txt(v)}</td></tr>'
                 for k, v in rows
             )
-            + '</table><p style="color:#b6ccdc">'
-            + txt(desc).replace("\n", "<br>")
-            + "</p>"
-        )
+            body.append("</table>")
+        if desc:
+            body.append('<p class="muted">' + txt(desc).replace("\n", "<br>") + "</p>")
+        _set_report(self.properties[page], "".join(body))
+
+    def refresh_report_colors(self):
+        for widget in self.properties:
+            body = widget.property("reportBody")
+            if not body or widget.document().isEmpty():
+                continue
+            cursor = widget.textCursor()
+            anchor, position = cursor.anchor(), cursor.position()
+            scroll = widget.verticalScrollBar().value()
+            _set_report(widget, body)
+            cursor.setPosition(anchor)
+            cursor.setPosition(position, QTextCursor.KeepAnchor)
+            widget.setTextCursor(cursor)
+            widget.verticalScrollBar().setValue(scroll)
+
+    def refresh_table_colors(self):
+        t = theme_tokens()
+        if self.matrix.rowCount():
+            matrix = self.results["solve"]["levels"][-1]["matrix"]
+            for i, row in enumerate(matrix):
+                for j, value in enumerate(row):
+                    key = "accent" if i == j else "status_err" if value > 0 else "border_strong"
+                    color = QColor(t[key])
+                    color.setAlpha(40 if i == j else int(min(110, 22 + abs(value) * 3000)))
+                    self.matrix.item(i, j + 1).setBackground(color)
+        if self.ranks.rowCount():
+            channel = self.results["optimize"]["channels"][self.canvas.ch]
+            for i, q in enumerate(channel["top"]):
+                state = q.get("reliability_status")
+                if state and state != "reliable":
+                    item = self.ranks.item(i, 1)
+                    level = "warn" if q["reliable"] else "err"
+                    item.setBackground(QColor(t[level + "_bg"]))
+                    item.setForeground(QColor(t[level + "_text"]))
+                    item.setToolTip(q["reliability_label"] + " · " + channel["reason"])
 
     def vias(self):
         if not (v := self.results.get("solve")):
@@ -177,27 +272,11 @@ class Results:
                 )
                 for k, row in enumerate(matrix):
                     self.matrix.setRowHeight(k, 36)
-                    for m, val in enumerate(row):
-                        item = self.matrix.item(k, m + 1)
-                        color = QColor(AQUA if k == m else RED if val > 0 else BLUE)
-                        color.setAlpha(
-                            40 if k == m else int(min(180, 22 + abs(val) * 3000))
-                        )
-                        item.setBackground(color)
-                        item.setTextAlignment(Qt.AlignCenter)
+                    for m in range(len(row)):
+                        self.matrix.item(k, m + 1).setTextAlignment(Qt.AlignCenter)
                 case = last["cases"][j]
                 reading = case["readings"][i]
-                pct = reading.get(
-                    "relative_error_pct",
-                    None
-                    if reading.get("relative_error") is None
-                    else reading["relative_error"] * 100,
-                )
-                err = (
-                    reading["error_ma"]
-                    if "error_ma" in reading
-                    else reading["error_a"] * 1000
-                )
+                err, pct, readout = _reading_values(reading, reading["actual_a"])
                 power = case["checks"]
                 loss = power.get(
                     "copper_power_w",
@@ -212,7 +291,7 @@ class Results:
                     ("取样电压 mV", num(reading["measured_v"], 1000)),
                     ("等效读数 A", num(reading["indicated_a"])),
                     ("有符号误差 mA", num(err)),
-                    ("绝对误差 mA", num(abs(err))),
+                    ("绝对误差 mA", num(abs(err) if err is not None else None)),
                     ("相对误差 %", num(pct)),
                     ("增益偏差 %", num(matrix[i][i] - 1, 100)),
                     ("主要附加项", reading.get("dominant")),
@@ -264,6 +343,8 @@ class Results:
                         )
                     )
             else:
+                # 单路的 relative_error 是电阻解析偏差，不能当作采样误差。
+                readout = None
                 details = [
                     ("输入 A", cfg.get("current_a")),
                     ("等效电阻 mΩ", num(last["r_ohm"], 1000)),
@@ -272,12 +353,15 @@ class Results:
                     ("解析偏差 %", num(last.get("relative_error"), 100)),
                 ]
                 if r := last.get("sampling"):
+                    err, _, readout = _reading_values(r, cfg.get("current_a"))
                     details.extend(
                         [
                             ("等效读数 A", num(r.get("indicated_a"))),
-                            ("误差 mA", num(r.get("error_a"), 1000)),
+                            ("误差 mA", num(err)),
                         ]
                     )
+                elif last.get("r_ohm") is not None:
+                    readout = ("铜路电阻", num(last["r_ohm"], 1000) + " mΩ")
             details.extend(
                 [
                     ("节点 KCL A/A", num(last["max_kcl_per_a"])),
@@ -292,6 +376,7 @@ class Results:
                 + "\n"
                 + self.state.get("solved_contact", "主接触")
                 + " · 仅限离散模型",
+                readout=readout,
             )
         if v := self.results.get("optimize"):
             a = v["channels"][i]
@@ -316,13 +401,6 @@ class Results:
                     for k, q in enumerate(a["top"])
                 ],
             )
-            for row_index, q in enumerate(a["top"]):
-                state = q.get("reliability_status")
-                if state and state != "reliable":
-                    item = self.ranks.item(row_index, 1)
-                    item.setBackground(QColor("#663326" if not q["reliable"] else "#524323"))
-                    item.setForeground(QColor("#ffdf98"))
-                    item.setToolTip(q["reliability_label"] + " · " + a["reason"])
             g = max(0, self.contact.currentIndex())
             details = [
                 ("原最坏 mA", num(a["baseline_ma"])),
@@ -467,11 +545,12 @@ class Results:
                         + " · "
                         + r["prediction_scope"]
                         + "\n"
-                        + str(v["track_counts"])
+                        + format_source_value(v["track_counts"])
                         + "\n"
-                        + str(v["review"] or "改板独立复算，未做实板验证。"),
+                        + format_source_value(v["review"] or "改板独立复算，未做实板验证。"),
                         3,
                     )
+        self.refresh_table_colors()
 
     def focus_pair(self, pts):
         if not pts:
@@ -628,7 +707,7 @@ class Results:
                     cv.fit(r.adjusted(-1, -1, 1, 1))
                     break
         self.report(
-            cv.describe(obj), info, details + "\n" + str(obj.get("source", "")), 0
+            cv.describe(obj), info, details + "\n" + format_source_value(obj.get("source", "")), 0
         )
         self.right.setCurrentIndex(0)
         for w, key in ((self.components, "ref"), (self.networks, "net")):

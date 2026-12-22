@@ -4,14 +4,13 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from .style import set_windows_app_id, theme
+from .style import set_windows_app_id
 from .window import Window
 
 
 def main():
     set_windows_app_id()
     app = QApplication(sys.argv)
-    theme(app)
     win = Window()
     win.showMaximized()
     if len(sys.argv) > 1:
