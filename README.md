@@ -2,6 +2,18 @@
 
 KelvinScope 0.9.0 离线读取嘉立创 EDA 专业版 `.eprj3` 文件夹工程，重建铜箔几何并分析直流电流采样误差。项目采用 [MIT 许可证](LICENSE)。
 
+![KelvinScope 0.9.0 深色主题与 B41 四层 INA219 功耗板电位分布](docs/assets/gui-dark-b41.png)
+
+## 界面预览
+
+| 浅色主题与 B41 电位分布 | 开尔文取样点改板对比 |
+| :---: | :---: |
+| ![浅色主题与 B41 电位分布](docs/assets/gui-light-b41.png) | ![开尔文取样点改板对比](docs/assets/gui-kelvin-compare.png) |
+| 双路共地采样串扰分析 | 桌面欢迎页 |
+| ![双路共地采样串扰分析](docs/assets/gui-dual-crosstalk.png) | ![桌面欢迎页](docs/assets/gui-welcome.png) |
+
+> 仅限内置公开示范工程离线数值求解，无实板物理测量校准。
+
 ## Windows 桌面版
 
 完整解压 Windows x64 本地测试包，双击 `KelvinScope.cmd`。在**视图**菜单中可一键切换深色工业主题和浅色仪器主题。
