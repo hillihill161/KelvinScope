@@ -2,17 +2,17 @@
 
 KelvinScope 0.9.0 离线读取嘉立创 EDA 专业版 `.eprj3` 文件夹工程，重建铜箔几何并分析直流电流采样误差。项目采用 [MIT 许可证](LICENSE)。
 
-![KelvinScope 0.9.0 深色主题与 B41 四层 INA219 功耗板电位分布](docs/assets/gui-dark-b41.png)
+![KelvinScope 0.9.0 桌面端欢迎页 · 内置示范板与数值基准入口](docs/assets/gui-welcome.png)
 
 ## 界面预览
 
-| 浅色主题与 B41 电位分布 | 开尔文取样点改板对比 |
+| 开尔文错接优化与改板并排对比（原创示范板 · 误差降幅 99.78%） | 双路共地采样板（原创示范板 · 2×2 跨通道串扰矩阵与电位场） |
 | :---: | :---: |
-| ![浅色主题与 B41 电位分布](docs/assets/gui-light-b41.png) | ![开尔文取样点改板对比](docs/assets/gui-kelvin-compare.png) |
-| 双路共地采样串扰分析 | 桌面欢迎页 |
-| ![双路共地采样串扰分析](docs/assets/gui-dual-crosstalk.png) | ![桌面欢迎页](docs/assets/gui-welcome.png) |
+| ![开尔文改板并排对比](docs/assets/gui-kelvin-compare.png) | ![双路共地串扰矩阵](docs/assets/gui-dual-crosstalk.png) |
+| **深色工业主题（MIT 开源 B41 四层板电位分布与数字仪表读数屏）** | **浅色仪器主题（MIT 开源 B41 四层板浅色外观与琥珀橙读数屏）** |
+| ![深色工业主题](docs/assets/gui-dark-b41.png) | ![浅色仪器主题](docs/assets/gui-light-b41.png) |
 
-> 仅限内置公开示范工程离线数值求解，无实板物理测量校准。
+> 以上界面截图均来自内置公开示范工程在 KelvinScope 0.9.0 下的离线数值求解结果（无实板物理测量校准）。
 
 ## Windows 桌面版
 
