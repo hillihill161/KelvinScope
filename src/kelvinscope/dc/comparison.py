@@ -10,7 +10,7 @@ import shapely as sh
 
 from .. import __version__
 from ..api import analyze, serialize
-from ..parser import check_output, loads, project_entry
+from ..parser import loads, project_entry
 from ..proof import digest
 from ..provenance import build_source_summary, source_html
 from .instrumentation import to_list
@@ -18,7 +18,6 @@ from .model import DCError
 from .network import TOL
 from .optimization import variants
 from .pickup import domains, identify, options, validate_location
-from .recalculation import solve_version
 from .revision import TRACK, geometry_diff, identity, require, routes
 from .sampling import build, settings
 
@@ -440,33 +439,25 @@ def save(out,meta,diff):
 
 
 def command(args, *, source_state=None):
-    out=args.output
-    for path in (args.path,args.revised):
-        entry=project_entry(path)
-        check_output(entry,out)
-        require(entry.suffix.lower()==".eprj3","FORMAT","比较仅支持离线 .eprj3")
-    require(not out.exists() or not any(out.iterdir()),"OUTPUT","请指定新的输出目录")
-    out.mkdir(parents=True,exist_ok=True)
-    try:
-        cfg,rec=read(args.config),read(args.recommendation)
-        boards,meta,diff=prepare(args.path,args.revised,cfg,rec,before_proof=args.pour_proof,after_proof=args.revised_proof,
-                                 mapping=read(args.probe_map) if args.probe_map else None,pcb=args.pcb,channel=args.channel)
-        refine(meta,args.refine_mm)
-        # 两版使用各自实际的取样映射与追加网格。
-        meta["source_summary"], meta["revised_source_summary"] = [
-            build_source_summary(b, c, state=source_state)
-            for b, c in zip(boards, meta["configs"], strict=True)
-        ]
-        folders=[out/"before",out/"after"]
-        for index,(b,c,d) in enumerate(zip(boards,meta["configs"],folders,strict=True)):
-            solve_version(b,c,d,workers=args.workers,
-                          prediction_steps=len(rec["settings"]["steps_mm"]) if index==0 else None)
-        evaluate(meta,rec,folders,boards)
-        save(out,meta,diff)
-        print((out/"index.html").resolve())
-        return int(not meta["stable"])
-    except (ValueError,TypeError,KeyError,IndexError) as exc:
-        detail=exc.detail if isinstance(exc,DCError) else {"code": "INVALID","message": str(exc)}
-        (out/"diagnostics.json").write_text(serialize(detail),"utf8")
-        print(detail["code"],detail["message"])
-        return 2
+    from .application import compare
+
+    execution = compare(
+        args.path,
+        args.revised,
+        args.config,
+        args.recommendation,
+        args.output,
+        pour_proof=args.pour_proof,
+        revised_proof=args.revised_proof,
+        probe_map=args.probe_map,
+        pcb=args.pcb,
+        channel=args.channel,
+        workers=args.workers,
+        refine_mm=args.refine_mm,
+        source_state=source_state,
+    )
+    if error := execution["error"]:
+        print(error["code"], error["message"])
+    else:
+        print((execution["output"] / "index.html").resolve())
+    return execution["returncode"]

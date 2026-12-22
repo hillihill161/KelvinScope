@@ -524,15 +524,12 @@ def cache_diff(folder):
 
 
 def compute(kind, s, dirs, root):
-    from ..cli import main
+    from ..dc.application import execute
     from .field import prepare
 
     cfg = dict(s["config"])
     if cfg.get("pcb") not in (s["pcb"], s["board_name"]):
         raise ValueError("配置 PCB 身份不符")
-    args = [kind, s["path"]]
-    if s.get("proof"):
-        args += ["--pour-proof", s["proof"]]
     if kind == "solve":
         opt = cfg.pop("optimization", {})
         label = s.get("contact", "主接触")
@@ -544,7 +541,6 @@ def compute(kind, s, dirs, root):
         if not s.get("after"):
             raise ValueError("请选择改板 .eprj3")
         entry(s["after"])
-        args.append(s["after"])
         rec = (
             Path(dirs["optimize"]) / "recommended.json"
             if "optimize" in dirs
@@ -554,13 +550,6 @@ def compute(kind, s, dirs, root):
             raise ValueError("请先优化或载入 recommended.json")
         if "optimize" in dirs:
             cfg = read(rec.parent / "config.json")
-        args += ["--recommendation", str(rec)]
-        if s.get("after_proof"):
-            args += ["--revised-proof", s["after_proof"]]
-        if s.get("refine"):
-            args += ["--refine-mm", str(s["refine"])]
-        if s.get("map"):
-            args += ["--probe-map", s["map"]]
     config = root / "input.json"
     write(config, cfg)
     out = root / kind
@@ -571,21 +560,39 @@ def compute(kind, s, dirs, root):
         context["contact"] = label
         if "optimization" in s["config"]:
             context["planned_optimization"] = opt
-    rc = main(args + ["--config", str(config), "-o", str(out)], source_state=context)
+    options = {"pour_proof": s.get("proof")}
+    if kind == "compare":
+        # 沿用 compare 的默认选择，按推荐文件中的 UUID 核对原板。
+        options.update(
+            revised=s["after"],
+            recommendation=rec,
+            revised_proof=s.get("after_proof"),
+            probe_map=s.get("map"),
+            channel=s.get("channel"),
+            workers=s.get("workers", 1),
+            refine_mm=s.get("refine"),
+        )
+    execution = execute(
+        kind,
+        path=s["path"],
+        config=config,
+        output=out,
+        source_state=context,
+        **options,
+    )
     result = out / RESULT[kind]
-    if not result.is_file():
-        if (out / "diagnostics.json").exists():
-            err = read(out / "diagnostics.json")
+    if execution["status"] == "rejected" or not result.is_file():
+        error = execution.get("error")
+        if not error and (out / "diagnostics.json").is_file():
+            diagnostics = read(out / "diagnostics.json")
+            error = diagnostics.get("error") or diagnostics
+        if error and error.get("code"):
             raise ValueError(
-                str(err.get("code"))
-                + " · "
-                + str(err.get("message"))
-                + " "
-                + str(err)[:600]
+                f"{error['code']} · {error.get('message')} {str(error)[:500]}"
             )
         raise ValueError("输入不完整，见求解日志")
     data = read(result)
-    if rc == 2 or data.get("status") == "rejected":
+    if data.get("status") == "rejected":
         err = data.get("error", {})
         raise ValueError(f"{err.get('code')} · {err.get('message')} {str(err)[:500]}")
     if kind == "solve":

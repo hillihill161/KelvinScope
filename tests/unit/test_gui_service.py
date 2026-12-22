@@ -1,10 +1,225 @@
+import ast
 import hashlib
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
 from kelvinscope.gui import service
+
+
+def test_gui_service_has_no_cli_import():
+    tree = ast.parse(Path(service.__file__).read_text("utf8"))
+    imported = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    imported.update(
+        node.module or ""
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+    )
+    assert not any(name == "kelvinscope.cli" or name.endswith(".cli") for name in imported)
+
+
+def test_compute_uses_application_result_and_source_state(tmp_path, monkeypatch):
+    from kelvinscope.dc import application
+    from kelvinscope.gui import field
+
+    entry = tmp_path / "board.eprj3"
+    entry.write_text("{}", encoding="utf8")
+    root = tmp_path / "worker"
+    root.mkdir()
+    state = {
+        "path": str(entry),
+        "pcb": "PCB1",
+        "board_name": "PCB1",
+        "config": {"pcb": "PCB1", "steps_mm": [0.5]},
+        "source": "用户确认",
+        "demo": False,
+        "confirmed": True,
+    }
+    seen = {}
+
+    def execute(kind, **kwargs):
+        seen.update(kind=kind, **kwargs)
+        output = Path(kwargs["output"])
+        output.mkdir(parents=True, exist_ok=True)
+        data = {"status": "stable", "source_summary": {"parameters": []}}
+        (output / "dc.json").write_text(json.dumps(data), encoding="utf8")
+        return {
+            "kind": kind,
+            "status": "stable",
+            "returncode": 0,
+            "data": data,
+            "error": None,
+            "output": output,
+            "result": output / "dc.json",
+        }
+
+    monkeypatch.setattr(application, "execute", execute)
+    monkeypatch.setattr(field, "prepare", lambda data, folder: None)
+    service.compute("solve", state, {}, root)
+
+    assert seen["kind"] == "solve"
+    assert seen["path"] == str(entry)
+    assert seen["source_state"] == {
+        "source": "用户确认",
+        "demo": False,
+        "confirmed": True,
+        "contact": "主接触",
+    }
+    assert (root / "input.json").is_file()
+    assert json.loads((root / "solve" / "view.json").read_text("utf8"))["status"] == "stable"
+
+
+@pytest.mark.parametrize("kind", ["solve", "optimize"])
+@pytest.mark.parametrize(
+    "changes, code, returncode",
+    [
+        ({"steps_mm": []}, "MESH_STEP", 2),
+        ({"input_sha256": "0" * 64}, "INPUT_CHANGED", 1),
+    ],
+)
+def test_real_rejection_matches_application_gui_and_cli(
+    tmp_path, kind, changes, code, returncode
+):
+    from kelvinscope import cli
+    from kelvinscope.dc import application
+    from kelvinscope.proof import digest
+
+    demo = Path(__file__).resolve().parents[2] / "examples/showcase/kelvin-shunt-demo"
+    path = demo / "before"
+    cfg = service.read(demo / "solve-config.json")
+    cfg.pop("origins")  # 本次来源由会话提供，避免示例的假设标签覆盖它。
+    cfg.update(changes)
+    config = tmp_path / "config.json"
+    service.write(config, cfg)
+    context = {"source": "拒绝路径复核", "confirmed": True, "demo": False}
+    state = dict(
+        context, path=str(path), pcb=cfg["pcb"], board_name=cfg["pcb"], config=cfg
+    )
+    if kind == "solve":
+        context["contact"] = "主接触"
+
+    direct, worker, command = (tmp_path / name for name in ("direct", "worker", "cli"))
+    execution = application.execute(
+        kind, path=path, config=config, output=direct, source_state=context
+    )
+    assert execution["status"] == "rejected"
+    assert execution["returncode"] == returncode
+    assert execution["error"]["code"] == code
+    worker.mkdir()
+    with pytest.raises(ValueError, match=code) as exc:
+        service.compute(kind, state, {}, worker)
+    assert execution["error"]["message"] in str(exc.value)
+    assert not (worker / kind / "view.json").exists()
+    assert cli.main(
+        [kind, str(path), "--config", str(config), "-o", str(command)],
+        source_state=context,
+    ) == returncode
+
+    data = execution["data"]
+    summary = data["source_summary"]
+    domain = next(row for row in summary["parameters"] if row["key"] == "domain")
+    assert domain["source_object"]["session_source"] == context["source"]
+    expected = execution["error"]
+    if kind == "optimize":
+        expected = {
+            "version": data["version"],
+            "status": "rejected",
+            "config_digest": digest(cfg),
+            "input": execution["error"]["input"],
+            "error": execution["error"],
+            "source_summary": summary,
+            "groups": [],
+            "channels": [],
+            "diagnostics": [],
+        }
+    for out in (direct, worker / kind, command):
+        assert service.read(out / service.RESULT[kind]) == data
+        assert service.read(out / "source-summary.json") == summary
+        assert service.read(out / "diagnostics.json") == expected
+
+
+@pytest.mark.parametrize(
+    "kind, has_error", [("solve", True), ("solve", False), ("optimize", False)]
+)
+def test_compute_surfaces_structured_rejection_and_diagnostics(
+    tmp_path, monkeypatch, kind, has_error
+):
+    from kelvinscope.dc import application
+
+    entry = tmp_path / "board.eprj3"
+    entry.write_text("{}", encoding="utf8")
+    root = tmp_path / "worker"
+    root.mkdir()
+    state = {
+        "path": str(entry),
+        "pcb": "PCB1",
+        "board_name": "PCB1",
+        "config": {"pcb": "PCB1", "steps_mm": [0.5]},
+    }
+    detail = {"code": "MISSING", "message": "测试拒绝"}
+    diagnostics = {"status": "rejected", "error": detail} if kind == "optimize" else detail
+
+    def execute(kind, **kwargs):
+        output = Path(kwargs["output"])
+        output.mkdir(parents=True, exist_ok=True)
+        service.write(output / "diagnostics.json", diagnostics)
+        return {
+            "kind": kind,
+            "status": "rejected",
+            "returncode": 2,
+            "data": None,
+            "error": detail if has_error else None,
+            "output": output,
+            "result": output / service.RESULT[kind],
+        }
+
+    monkeypatch.setattr(application, "execute", execute)
+    with pytest.raises(ValueError, match="MISSING · 测试拒绝"):
+        service.compute(kind, state, {}, root)
+    assert service.read(root / kind / "diagnostics.json") == diagnostics
+
+
+def test_cli_uses_same_application_entry_and_source_state(tmp_path, monkeypatch):
+    from kelvinscope import cli
+    from kelvinscope.dc import application
+
+    entry = tmp_path / "board.eprj3"
+    config = tmp_path / "config.json"
+    output = tmp_path / "cli"
+    entry.write_text("{}", encoding="utf8")
+    config.write_text("{}", encoding="utf8")
+    source_state = {"source": "CLI 测试", "confirmed": True}
+    seen = {}
+
+    def execute(kind, **kwargs):
+        seen.update(kind=kind, **kwargs)
+        return {
+            "kind": kind,
+            "status": "stable",
+            "returncode": 0,
+            "data": {},
+            "error": None,
+            "output": output,
+            "result": output / "dc.json",
+        }
+
+    monkeypatch.setattr(application, "execute", execute)
+    assert (
+        cli.main(
+            ["solve", str(entry), "--config", str(config), "-o", str(output)],
+            source_state=source_state,
+        )
+        == 0
+    )
+    assert seen["kind"] == "solve"
+    assert seen["source_state"] is source_state
 
 
 def test_save_atomic_failure_keeps_previous_file(tmp_path, monkeypatch):

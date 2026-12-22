@@ -5,15 +5,10 @@ import io
 import sys
 from pathlib import Path
 
-from shapely import GEOSException
-
-from .. import __version__
 from ..api import _write, serialize
-from ..parser import check_output, loads, project_entry
 from ..proof import digest
-from ..provenance import build_source_summary, source_html
-from .model import DCError
-from .optimization import SIDES, optimize_project
+from ..provenance import source_html
+from .optimization import SIDES
 
 
 def tables(data, folder):
@@ -293,41 +288,7 @@ def export_optimization(data, folder):
     _write(folder / "index.html", page)
 
 
-def command(path, config, output, *, pour_proof=None, source_state=None):
-    entry = project_entry(path)
-    if entry.suffix.lower() != ".eprj3":
-        raise ValueError("优化入口需要离线 .eprj3 工程")
-    check_output(entry, output)
-    if output.exists() and any(output.iterdir()):
-        raise ValueError("请指定新的优化目录，已有结果保持不变")
-    cfg = loads(config.read_text("utf-8-sig"))
-    try:
-        data = optimize_project(
-            entry, cfg, pour_proof=pour_proof, source_state=source_state
-        )
-    except (DCError, GEOSException, ArithmeticError) as e:
-        error = (
-            e.detail
-            if isinstance(e, DCError)
-            else {"code": "NUMERIC", "message": str(e)}
-        )
-        data = {
-            "schema": "kelvinscope.optimization.1",
-            "version": __version__,
-            "status": "rejected",
-            "settings": cfg,
-            "error": error,
-            "input": error.get("input"),
-        }
-        data["source_summary"] = build_source_summary(
-            config=cfg, state=source_state, result=data
-        )
-        print(str(e), file=sys.stderr)
-        export_optimization(data, output)
-        return (
-            2 if error["code"] in ("CONFIG", "PARAMETER", "MISSING", "MESH_STEP") else 1
-        )
-    export_optimization(data, output)
+def _print_result(data, output):
     for c in data["channels"]:
         q = c["recommended"]
         print(
@@ -341,4 +302,14 @@ def command(path, config, output, *, pour_proof=None, source_state=None):
             "mA",
         )
     print(f"计算 {data['seconds']:.2f} s ·", (output / "index.html").resolve())
-    return 0
+
+
+def command(path, config, output, *, pour_proof=None, source_state=None):
+    from .application import optimize
+
+    execution = optimize(path, config, output, pour_proof=pour_proof, source_state=source_state)
+    if error := execution["error"]:
+        print(f"{error['code']} · {error['message']}", file=sys.stderr)
+    else:
+        _print_result(execution["data"], execution["output"])
+    return execution["returncode"]

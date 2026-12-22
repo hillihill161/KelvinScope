@@ -1,19 +1,12 @@
 """导出自包含结果。失败时也更新三个直流文件，避免混入上次成功的数值。"""
 
 import csv
-import hashlib
 import io
 import sys
 from pathlib import Path
 
-from shapely import GEOSException
-
-from .. import __version__
 from ..api import _write, serialize
-from ..parser import check_output, loads, project_entry
-from ..provenance import build_source_summary, source_html
-from .model import DCError
-from .solve import solve_project
+from ..provenance import source_html
 
 
 def export_dc(result: dict, folder: str | Path):
@@ -149,53 +142,8 @@ def export_dc(result: dict, folder: str | Path):
     _write(folder / "dc.html", page)
 
 
-def command(path: Path, config: Path, output: Path, *, pour_proof=None, source_state=None) -> int:
-    if path.exists():
-        check_output(project_entry(path), output)
-    if config.resolve() in {
-        (output / n).resolve()
-        for n in ("dc.html", "dc.json", "convergence.csv", "layers.csv", "barrels.csv", "source-summary.json")
-    }:
-        raise ValueError("不能覆盖工况配置")
-    settings = None
-    digest = None
-    try:
-        raw = config.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
-        settings = loads(raw.decode("utf-8-sig"))
-        result = solve_project(path, settings, pour_proof=pour_proof, source_state=source_state)
-        rc = int(result["status"] == "review")
-    except (DCError, ValueError, OSError, GEOSException) as exc:
-        err = (
-            exc.detail
-            if isinstance(exc, DCError)
-            else {"code": "INPUT", "message": str(exc)}
-        )
-        rc = (
-            2
-            if err["code"] in ("CONFIG", "MISSING", "PARAMETER", "MESH_STEP", "INPUT")
-            else 1
-        )
-        response = isinstance(settings, dict) and (
-            "channels" in settings or "cases_a" in settings
-        )
-        result = {
-            "schema": "kelvinscope.response.1" if response else "kelvinscope.dc.1",
-            "version": __version__,
-            "status": "rejected",
-            "error": err,
-            "settings": settings,
-            "entry": path.name,
-        }
-        if response and settings.get("engine") == "differential":
-            result["schema"] = "kelvinscope.differential.1"
-        print(str(exc), file=sys.stderr)
-    result["config_sha256"] = digest
-    if "source_summary" not in result:
-        result["source_summary"] = build_source_summary(
-            config=settings or {}, state=source_state, result=result
-        )
-    export_dc(result, output)
+def _print_result(result, output):
+    settings = result["settings"]
     if "order" in result:
         if settings.get("engine") == "differential":
             print(result["board"]["name"], "差分采样 · 层", result["board"]["stack"])
@@ -234,4 +182,13 @@ def command(path: Path, config: Path, output: Path, *, pour_proof=None, source_s
                 f"取样读数 {row['sampling']['indicated_a']:.9g} A，绝对误差 {row['sampling']['absolute_error_a']:.6g} A"
             )
     print(result["status"], (output / "dc.html").resolve())
-    return rc
+
+
+def command(path: Path, config: Path, output: Path, *, pour_proof=None, source_state=None) -> int:
+    from .application import solve
+
+    execution = solve(path, config, output, pour_proof=pour_proof, source_state=source_state)
+    if error := execution["error"]:
+        print(f"{error['code']} · {error['message']}", file=sys.stderr)
+    _print_result(execution["data"], execution["output"])
+    return execution["returncode"]

@@ -81,18 +81,38 @@ def main(argv=None, *, source_state=None):
             result = cleanup_copy(a.path)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["removed"] else 1
-        if a.cmd == "compare":
-            from .dc.comparison import command
+        if a.cmd in ("solve", "optimize", "compare"):
+            from .dc.application import execute
 
-            return command(a, source_state=source_state)
-        if a.cmd == "optimize":
-            from .dc.optimization_report import command
-
-            return command(a.path, a.config, a.output, pour_proof=a.pour_proof, source_state=source_state)
-        if a.cmd == "solve":
-            from .dc.report import command
-
-            return command(a.path, a.config, a.output, pour_proof=a.pour_proof, source_state=source_state)
+            options = {"pour_proof": getattr(a, "pour_proof", None)}
+            if a.cmd == "compare":
+                options.update(
+                    revised=a.revised,
+                    recommendation=a.recommendation,
+                    revised_proof=a.revised_proof,
+                    probe_map=a.probe_map,
+                    pcb=a.pcb,
+                    channel=a.channel,
+                    workers=a.workers,
+                    refine_mm=a.refine_mm,
+                )
+            result = execute(
+                a.cmd,
+                path=a.path,
+                config=a.config,
+                output=a.output,
+                source_state=source_state,
+                **options,
+            )
+            if result["status"] == "rejected":
+                error = result.get("error") or {}
+                print(
+                    f"{error.get('code', 'INVALID')} {error.get('message', '')}",
+                    file=sys.stderr,
+                )
+            else:
+                print(result["status"], result["result"].resolve())
+            return result["returncode"]
         if a.cmd == "electrothermal":
             from .electrothermal import command
 
