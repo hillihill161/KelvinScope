@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kelvinscope"
-version = "0.8.0"
+version = "0.9.0"
 description = "解析嘉立创 EDA 专业版工程，求解多通道差分采样、分层薄片与镀孔直流模型"
 readme = "README.md"
 license = "MIT"
